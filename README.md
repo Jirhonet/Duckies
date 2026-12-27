@@ -66,4 +66,5 @@ marrow/mod install    # play it: puts it in the PrismLauncher instance "Duckies 
 marrow/mod pack       # release files in .output/
 ```
 
-The version of the Marrow mod is in `marrow/marrow.blood`, that of the Java mod in `java/gradle.properties`.
+The version of the Marrow mod is in `marrow/marrow.blood`, that of the Java mod in `java/gradle.properties`. Keep them the same.
+Files are named `duckies-<Minecraft>-<version>`, tags `<version>-<Minecraft>`.

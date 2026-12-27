@@ -10,9 +10,10 @@
         "copyReleaseJars"
       ],
       "options": {
-        "cwd": "${workspaceFolder}",
+        "cwd": "${workspaceFolder}/java",
         "env": {
-          "JAVA_HOME": "/usr/lib/jvm/java-21-openjdk"
+          "JAVA_HOME": "/usr/lib/jvm/java-21-openjdk",
+          "GRADLE_OPTS": "-Dorg.gradle.java.home=/usr/lib/jvm/java-21-openjdk"
         }
       },
       "group": "build",
@@ -30,9 +31,10 @@
         ":neoforge:runClient"
       ],
       "options": {
-        "cwd": "${workspaceFolder}",
+        "cwd": "${workspaceFolder}/java",
         "env": {
-          "JAVA_HOME": "/usr/lib/jvm/java-21-openjdk"
+          "JAVA_HOME": "/usr/lib/jvm/java-21-openjdk",
+          "GRADLE_OPTS": "-Dorg.gradle.java.home=/usr/lib/jvm/java-21-openjdk"
         }
       },
       "group": "build",
@@ -50,9 +52,10 @@
         ":fabric:runClient"
       ],
       "options": {
-        "cwd": "${workspaceFolder}",
+        "cwd": "${workspaceFolder}/java",
         "env": {
-          "JAVA_HOME": "/usr/lib/jvm/java-21-openjdk"
+          "JAVA_HOME": "/usr/lib/jvm/java-21-openjdk",
+          "GRADLE_OPTS": "-Dorg.gradle.java.home=/usr/lib/jvm/java-21-openjdk"
         }
       },
       "group": "build",
@@ -70,8 +73,10 @@
         ":neoforge:build"
       ],
       "options": {
+        "cwd": "${workspaceFolder}/java",
         "env": {
-          "JAVA_HOME": "/usr/lib/jvm/java-21-openjdk"
+          "JAVA_HOME": "/usr/lib/jvm/java-21-openjdk",
+          "GRADLE_OPTS": "-Dorg.gradle.java.home=/usr/lib/jvm/java-21-openjdk"
         }
       },
       "group": "build"
@@ -84,8 +89,10 @@
         ":fabric:build"
       ],
       "options": {
+        "cwd": "${workspaceFolder}/java",
         "env": {
-          "JAVA_HOME": "/usr/lib/jvm/java-21-openjdk"
+          "JAVA_HOME": "/usr/lib/jvm/java-21-openjdk",
+          "GRADLE_OPTS": "-Dorg.gradle.java.home=/usr/lib/jvm/java-21-openjdk"
         }
       },
       "group": "build"
@@ -100,9 +107,10 @@
         ":neoforge:eclipse"
       ],
       "options": {
-        "cwd": "${workspaceFolder}",
+        "cwd": "${workspaceFolder}/java",
         "env": {
-          "JAVA_HOME": "/usr/lib/jvm/java-21-openjdk"
+          "JAVA_HOME": "/usr/lib/jvm/java-21-openjdk",
+          "GRADLE_OPTS": "-Dorg.gradle.java.home=/usr/lib/jvm/java-21-openjdk"
         }
       },
       "group": "build",
@@ -126,9 +134,10 @@
         "./gradlew --refresh-dependencies help --quiet && ./gradlew --no-parallel refreshIde"
       ],
       "options": {
-        "cwd": "${workspaceFolder}",
+        "cwd": "${workspaceFolder}/java",
         "env": {
-          "JAVA_HOME": "/usr/lib/jvm/java-21-openjdk"
+          "JAVA_HOME": "/usr/lib/jvm/java-21-openjdk",
+          "GRADLE_OPTS": "-Dorg.gradle.java.home=/usr/lib/jvm/java-21-openjdk"
         }
       },
       "group": "build",

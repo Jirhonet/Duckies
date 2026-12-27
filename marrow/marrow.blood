@@ -1,0 +1,12 @@
+Mod {
+    id: "duckies"
+    name: "Duckies"
+    icon: "assets/duckies/icon.png"
+    version: "0.1.0"
+    sdk: "^0.3.1"
+    side: .Both
+    mc: ["26.4.1"]
+    caps: [.Hud, .Net, .WorldRead, .WorldWrite, .Host, .Render]
+    hooks: [.ClientTick, .ServerTick, .WorldLoad, .FrameBegin, .ItemAction, .EntityInteract, .EntityEvent, .EntityTrack, .LivingDamaged, .BlockEvent, .FeaturePlace]
+    deps: []
+}

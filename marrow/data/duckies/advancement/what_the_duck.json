@@ -1,0 +1,33 @@
+{
+  "parent": "minecraft:husbandry/root",
+  "display": {
+    "icon": {
+      "id": "minecraft:feather"
+    },
+    "title": {
+      "translate": "advancements.duckies.what_the_duck.title"
+    },
+    "description": {
+      "translate": "advancements.duckies.what_the_duck.description"
+    }
+  },
+  "criteria": {
+    "killed_duck": {
+      "trigger": "minecraft:player_killed_entity",
+      "conditions": {
+        "entity": {
+          "type": "minecraft:entity_properties",
+          "entity": "this",
+          "predicate": {
+            "minecraft:entity_type": "duckies:duck"
+          }
+        }
+      }
+    }
+  },
+  "requirements": [
+    [
+      "killed_duck"
+    ]
+  ]
+}

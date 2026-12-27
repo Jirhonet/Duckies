@@ -1,0 +1,798 @@
+namespace duckies
+
+// How ducks live. Marrow gives an entity a body, health and a way to walk somewhere, but no behaviour. So all of that is here:
+// for each duck it picks one thing to do per tick, in the order of `Server.choose`.
+
+pub const DUCK: str = "duckies:duck"
+pub const WEED_ID: str = "duckies:duckweed"
+
+/// How far a duck keeps after somebody, how near a parent or a mate must be, and how close food must be held.
+priv const CHASE: f64 = 16.0f64
+priv const FAMILY: f64 = 8.0f64
+priv const SMELL: f64 = 10.0f64
+priv const OFF_HAND: u16 = 40
+/// How little water slows it down: 0 is as much as other animals, 1 is hardly. With this it swims half as fast as it walks.
+priv const PADDLE: f64 = 0.5f64
+/// The sounds of friendly mobs, in the settings of Minecraft: an explicit source (bit 5), number 6.
+priv const NEUTRAL: u16 = 1568
+
+// What a duck is doing.
+priv const REST: u8 = 0
+priv const SIT: u8 = 1
+priv const FOLLOW: u8 = 2
+priv const BREED: u8 = 3
+priv const FIGHT: u8 = 4
+priv const TEMPTED: u8 = 5
+priv const PARENT: u8 = 6
+priv const STROLL: u8 = 7
+priv const FETCH: u8 = 8
+
+@derive(Copy)
+pub struct Duck {
+    pub id: ai.EntityId
+    pub n: Nature
+    /// The nature has to be saved.
+    pub changed: bool
+    /// Ticks in a row that Minecraft did not know it. It is gone, or not loaded.
+    pub lost: i32
+    pub dim: i32
+    pub at: (f64, f64, f64)
+    pub love: i32
+    /// What it holds, one of NOTHING up to WEED, how long ago it ate, and who gave it the potion that it holds.
+    pub held: u8
+    pub fed: i32
+    pub giver: (u64, u64)
+    pub target: ai.EntityId
+    /// Ticks that it still remembers that it was hurt. It has no eye for items then.
+    pub sore: i32
+    pub does: u8
+    /// Where it goes to, for how long at most, and in how many ticks it may look for a new way.
+    pub to: (f64, f64, f64)
+    pub busy: i32
+    pub path: i32
+    pub bored: i32
+    pub item: ai.EntityId
+    pub look: u8
+    pub look_at: u32
+    pub look_left: i32
+    pub strike: i32
+    pub quack: i32
+    pub said: Seen
+    pub said_left: i32
+}
+
+/// A player, as far as a duck cares.
+@derive(Copy)
+priv struct Who {
+    pub id: u32
+    pub uuid: (u64, u64)
+    pub dim: i32
+    pub at: (f64, f64, f64)
+    pub offers: bool
+    /// Can be hurt, so not in creative.
+    pub mortal: bool
+}
+
+pub struct Server {
+    pub tick: u64
+    pub ducks: Vec<Duck>
+    pub people: Vec<Who>
+    /// Players who just clicked a duck. The client did not know that this was for the duck, so it also tries the other hand
+    /// and the item itself.
+    pub clicks: Vec<(u32, u64)>
+    /// Duckweed next to which something changed.
+    pub loose: Vec<Place>
+    pub luck: Luck
+}
+
+pub fn Server.new() -> Server { Server { tick: 0, ducks: [], people: [], clicks: [], loose: [], luck: Luck.new(1) } }
+
+priv fn spot(v: marrow.Vec3d) -> (f64, f64, f64) { (v.x, v.y, v.z) }
+priv fn vec(p: (f64, f64, f64)) -> marrow.Vec3d { marrow.Vec3d { x: p.0, y: p.1, z: p.2 } }
+priv fn apart(a: (f64, f64, f64), b: (f64, f64, f64)) -> f64 {
+    let (x, y, z): (f64, f64, f64) = (a.0 - b.0, a.1 - b.1, a.2 - b.2)
+    std.f64.sqrt(x * x + y * y + z * z)
+}
+priv fn cell(v: f64) -> i32 { std.f64.floor(v).to_i32() }
+priv fn low(id: ai.EntityId) -> u32 { (id.bits & 0xFFFFFFFF).to_u32() }
+
+pub fn facts(dim: i32, x: i32, y: i32, z: i32) -> u32 needs { marrow.WorldRead } {
+    let out: [marrow.BlockFacts; 1] = [marrow.block_facts_empty()]
+    let _: u32 = marrow.WorldRead.block_facts([marrow.WorldRead.get_block(dim, x, y, z)], mut out)
+    out[0].flags
+}
+
+/// What this item is to a duck.
+pub fn worth(h: marrow.StackHandle) -> u8 needs { marrow.Data, marrow.WorldRead } {
+    if h.amount <= 0 { return NOTHING }
+    if h.key.bits == std.hash.xxh64(WEED_ID, 0) { return WEED }
+    if marrow.stack_has_tag(h, "duckies:duck_edible") || potion(h) { return SNACK }
+    THING
+}
+
+/// A potion that does something, so not a bottle of water.
+priv fn potion(h: marrow.StackHandle) -> bool needs { marrow.WorldRead } {
+    if h.amount <= 0 || h.key.bits != std.hash.xxh64("minecraft:potion", 0) { return false }
+    let out: [marrow.EntityEffect; 1] = [marrow.entity_effect_empty()]
+    marrow.WorldRead.item_potion_effects(h.key.bits, h.aux_val.to_u32(), mut out) > 0
+}
+
+priv fn sound(d: Duck, name: str, pitch: f32) needs { marrow.WorldWrite } { marrow.WorldWrite.play_sound(std.hash.xxh64(name, 0), 0, d.dim, vec(d.at), 1.0f32, pitch, NEUTRAL) }
+
+priv fn puff(d: Duck, name: str, count: u32) needs { marrow.WorldWrite } {
+    let _: bool = marrow.WorldWrite.spawn_particle(d.dim, std.hash.xxh64(name, 0), marrow.Vec3d { x: d.at.0, y: d.at.1 + 0.5f64, z: d.at.2 }, marrow.Vec3d { x: 0.25f64, y: 0.2f64, z: 0.25f64 }, 0.02f32, count, 0, 0)
+}
+
+/// Its voice goes up and down a bit, and that of a baby is higher.
+priv fn Server.voice(mut s: Server, d: Duck, name: str) needs { marrow.WorldWrite } {
+    let pitch: f64 = 1.0f64 + (s.luck.part() - s.luck.part()) * 0.2f64 + (if d.n.age < 0 { 0.5f64 } else { 0.0f64 })
+    sound(d, "duckies:entity.duck.${name}", pitch.to_f32())
+}
+
+// ---------------------------------------------------------------- knowing the ducks
+
+pub fn Server.find(s: Server, id: ai.EntityId) -> Option<u64> {
+    for i in 0u64..s.ducks.len() { if s.ducks[i].id == id { return .Some(i) } }
+    .None
+}
+
+/// Takes care of this duck from now on. Does nothing when it already did.
+pub fn Server.meet(mut s: Server, id: ai.EntityId) needs { marrow.WorldRead, marrow.WorldWrite } {
+    if s.find(id).is_some() { return }
+    let .Some(e) = marrow.WorldRead.entity_get(id) else { return }
+    if e.type_hash != std.hash.xxh64(DUCK, 0) || e.flags & marrow.ENTITY_FLAG_DEAD != 0 { return }
+    let at: (f64, f64, f64) = spot(e.pos)
+    let raw: [u8; 64] = [0u8; 64]
+    let got: i64 = marrow.WorldRead.entity_data_get(id, mut raw)
+    let n: Nature = if got > 0 && got <= 64 { Nature.read(raw[0..got.to_u64()]) } else { Nature.new() }
+    let d: Duck = Duck {
+        id, n, changed: got <= 0, lost: 0, dim: e.dim, at, love: 0, held: NOTHING, fed: 0, giver: (0, 0), target: ai.ENTITY_NULL, sore: 0, does: REST, to: at, busy: 0, path: 0, bored: 0,
+        item: ai.ENTITY_NULL, look: LOOK_AHEAD, look_at: 0, look_left: 0, strike: 0, quack: 0 - s.luck.to(120), said: seen_of(low(id), n), said_left: 0
+    }
+    // Without this it swims as slow as a pig.
+    let _: bool = marrow.WorldWrite.entity_attr_modifier_set(id, std.hash.xxh64("minecraft:water_movement_efficiency", 0), "duckies:webbed_feet", PADDLE, marrow.ATTR_OP_ADD_VALUE, false)
+    size(d)
+    s.ducks.push(d)
+}
+
+priv fn seen_of(entity: u32, n: Nature) -> Seen { Seen { entity, color: n.color, tame: n.tame, angry: n.anger > 0, sits: n.sits, baby: n.age < 0, look: LOOK_AHEAD, at: 0 } }
+
+/// Babies are half as big.
+priv fn size(d: Duck) needs { marrow.WorldWrite } {
+    let attr: u64 = std.hash.xxh64("minecraft:scale", 0)
+    let _: bool = if d.n.age < 0 { marrow.WorldWrite.entity_attr_modifier_set(d.id, attr, "duckies:baby", -0.5f64, marrow.ATTR_OP_ADD_MULTIPLIED_BASE, false) } else { marrow.WorldWrite.entity_attr_modifier_remove(d.id, attr, "duckies:baby") }
+}
+
+/// Finds the ducks around the players. Mostly they were met already, when the first player got to see them.
+priv fn Server.scan(mut s: Server) needs { marrow.WorldRead, marrow.WorldWrite } {
+    let ids: Vec<ai.EntityId> = Vec.filled<ai.EntityId>(512, ai.ENTITY_NULL)
+    for k in 0u64..s.people.len() {
+        let (dim, p) = (s.people[k].dim, s.people[k].at)
+        let n: u32 = marrow.WorldRead.entity_query_box(dim, vec((p.0 - 64.0f64, p.1 - 64.0f64, p.2 - 64.0f64)), vec((p.0 + 64.0f64, p.1 + 64.0f64, p.2 + 64.0f64)), mut ids.view_of_mut())
+        for i in 0u64..n.to_u64() { s.meet(ids[i]) }
+    }
+}
+
+priv fn Server.look_around(mut s: Server) needs { marrow.Data, marrow.WorldRead } {
+    s.people.clear()
+    let ids: [u32; 256] = [0u32; 256]
+    let n: u64 = marrow.WorldRead.player_list(mut ids).to_u64()
+    for k in 0u64..n {
+        let id: u32 = ids[k]
+        let .Some((p, _, _)) = marrow.WorldRead.player_pose(id) else { continue }
+        let .Some(v) = marrow.WorldRead.player_vitals(id) else { continue }
+        if v.game_mode == marrow.GAME_MODE_SPECTATOR || v.health <= 0.0f32 { continue }
+        let offers: bool = false
+        for slot in [marrow.WorldRead.player_selected_slot(id.to_u64()).to_u16(), OFF_HAND] {
+            let h: marrow.StackHandle = marrow.WorldRead.player_slot_get(id, slot)
+            if h.amount > 0 && marrow.stack_has_tag(h, "duckies:duck_edible") { offers = true }
+        }
+        s.people.push(Who { id, uuid: marrow.WorldRead.player_uuid(id) ?? (0, 0), dim: marrow.WorldRead.player_dim(id), at: spot(p), offers, mortal: v.game_mode != marrow.GAME_MODE_CREATIVE })
+    }
+}
+
+priv fn Server.person(s: Server, uuid: (u64, u64)) -> Option<Who> {
+    if uuid == (0, 0) { return .None }
+    for w in s.people { if w.uuid == uuid { return .Some(w) } }
+    .None
+}
+
+/// The nearest player within this distance, or the nearest that offers food.
+priv fn Server.nearest(s: Server, d: Duck, most: f64, food: bool) -> Option<Who> {
+    let best: Option<Who> = .None
+    let least: f64 = most
+    for w in s.people {
+        if w.dim != d.dim || food && !w.offers || apart(w.at, d.at) > least { continue }
+        least = apart(w.at, d.at)
+        best = .Some(w)
+    }
+    best
+}
+
+// ---------------------------------------------------------------- every tick
+
+pub fn Server.step(mut s: Server) needs { marrow.Core, marrow.Data, marrow.Net, marrow.WorldRead, marrow.WorldWrite } {
+    if s.tick == 0 { s.luck = Luck.new(marrow.Core.monotonic_ns()) }
+    s.tick += 1
+    if s.loose.len() > 0 { s.check_weed() }
+    s.look_around()
+    if s.tick % 40 == 1 { s.scan() }
+    let k: u64 = 0
+    while k < s.clicks.len() { if s.tick > s.clicks[k].1 + 2 { let _ = try s.clicks.swap_remove(k) } else { k += 1 } }
+    let i: u64 = 0
+    while i < s.ducks.len() {
+        let d: Duck = s.ducks[i]
+        match marrow.WorldRead.entity_get(d.id) {
+            .Some(e) => {
+                d.lost = 0
+                if e.flags & marrow.ENTITY_FLAG_DEAD == 0 && e.health > 0.0f32 { s.live(mut d, e) }
+            },
+            .None => { d.lost += 1 },
+        }
+        s.ducks[i] = d
+        if d.lost > 40 { let _ = try s.ducks.swap_remove(i) } else { i += 1 }
+    }
+}
+
+priv fn Server.live(mut s: Server, mut d: Duck, e: marrow.EntityInfo) needs { marrow.Data, marrow.Net, marrow.WorldRead, marrow.WorldWrite } {
+    d.dim = e.dim
+    d.at = spot(e.pos)
+    let turn: bool = (s.tick + low(d.id).to_u64()) % 4 == 0
+    let grounded: bool = e.flags & marrow.ENTITY_FLAG_ON_GROUND != 0
+    if e.flags & marrow.ENTITY_FLAG_IN_WATER != 0 {
+        let (x, y, z): (i32, i32, i32) = (cell(d.at.0), cell(d.at.1), cell(d.at.2))
+        let up: f64 = if facts(d.dim, x, y + 1, z) & marrow.BLOCK_FLUID_WATER != 0 { e.vel.y } else { bob(y.to_f64() + SURFACE - d.at.1, e.vel.y, d.n.age < 0) }
+        if up > HOP {
+            // Onto the bank. By itself it goes straight up, and mostly falls back into the water.
+            let a: f64 = e.yaw.to_f64() * PI / 180.0f64
+            let _: bool = marrow.WorldWrite.entity_set_velocity(d.id, (0.0f64 - std.f64.sin(a) * 0.15f64).to_f32(), up.to_f32(), (std.f64.cos(a) * 0.15f64).to_f32())
+        } else if up != e.vel.y { let _: bool = marrow.WorldWrite.entity_set_velocity(d.id, e.vel.x.to_f32(), up.to_f32(), e.vel.z.to_f32()) }
+    } else if !grounded && e.vel.y < 0.0f64 {
+        // Its wings are good for this much.
+        let _: bool = marrow.WorldWrite.entity_set_velocity(d.id, e.vel.x.to_f32(), (e.vel.y * 0.6f64).to_f32(), e.vel.z.to_f32())
+    }
+
+    let was_baby: bool = d.n.age < 0
+    d.n.age = older(d.n.age)
+    if was_baby && d.n.age == 0 {
+        size(d)
+        d.changed = true
+    }
+    if d.love > 0 {
+        d.love -= 1
+        if d.love % 10 == 0 { puff(d, "minecraft:heart", 1) }
+    }
+    d.sore = std.num.max(0, d.sore - 1)
+    d.strike = std.num.max(0, d.strike - 1)
+    d.path = std.num.max(0, d.path - 1)
+    d.bored = std.num.max(0, d.bored - 1)
+    s.stay_angry(mut d)
+
+    d.fed += 1
+    if turn {
+        d.held = worth(marrow.WorldRead.entity_item(d.id, 0))
+        if d.fed >= EAT_AFTER && consumable(d.held) { s.consume(mut d) }
+        s.pick_up(mut d, e)
+    }
+
+    let next: u8 = s.choose(mut d)
+    if next != d.does {
+        if next == SIT || next == REST { let _: bool = marrow.WorldWrite.entity_stop_navigation(d.id) }
+        d.does = next
+        d.path = 0
+        if next == BREED { d.busy = 0 }
+    }
+    s.act(mut d, e, grounded)
+    s.glance(mut d)
+
+    d.quack += 1
+    if s.luck.to(1000) < d.quack {
+        d.quack = -120
+        let name: str = if d.n.anger > 0 || !d.target.is_null() { "attack" } else { "ambient" }
+        s.voice(d, name)
+    }
+    if d.changed || (s.tick + low(d.id).to_u64()) % 100 == 0 && (d.n.age != 0 || d.n.anger != 0) {
+        d.changed = false
+        let _: bool = marrow.WorldWrite.entity_data_set(d.id, d.n.bytes().view_of())
+    }
+    d.said_left -= 1
+    let now: Seen = seen_of(low(d.id), d.n)
+    now.look = d.look
+    now.at = d.look_at
+    if now != d.said || d.said_left <= 0 {
+        d.said = now
+        d.said_left = 40
+        let _: bool = marrow.Net.send_tracking(d.dim, cell(d.at.0) >> 4, cell(d.at.2) >> 4, seen_channel(), now.bytes().view_of())
+    }
+}
+
+/// Untamed ducks do not forget who hurt them for a while. When they lost that player, they start again on sight.
+priv fn Server.stay_angry(mut s: Server, mut d: Duck) needs { marrow.WorldRead } {
+    if !d.target.is_null() {
+        let gone: bool = match marrow.WorldRead.entity_get(d.target) {
+            .Some(t) => t.dim != d.dim || t.health <= 0.0f32 || t.flags & marrow.ENTITY_FLAG_DEAD != 0 || apart(spot(t.pos), d.at) > CHASE,
+            .None => true,
+        }
+        if gone || !s.may_hurt(d, d.target) { d.target = ai.ENTITY_NULL }
+    }
+    if d.n.anger <= 0 { return }
+    d.n.anger -= 1
+    if d.n.anger == 0 || d.n.tame {
+        d.n.anger = 0
+        d.n.foe = (0, 0)
+        d.target = ai.ENTITY_NULL
+        d.changed = true
+    } else if d.target.is_null() && s.person(d.n.foe) is .Some(w) && w.mortal && w.dim == d.dim && apart(w.at, d.at) < CHASE { d.target = marrow.player_entity(w.id) }
+}
+
+/// Not its owner, not the other ducks of its owner, and no players that cannot be hurt.
+priv fn Server.may_hurt(s: Server, d: Duck, who: ai.EntityId) -> bool {
+    if who.is_null() || who == d.id { return false }
+    for w in s.people { if marrow.player_entity(w.id) == who { return w.mortal && !(d.n.tame && w.uuid == d.n.owner) } }
+    if s.find(who) is .Some(i) { return !(d.n.tame && s.ducks[i].n.tame && s.ducks[i].n.owner == d.n.owner) }
+    true
+}
+
+// ---------------------------------------------------------------- what to do
+
+/// The first of these that applies. This is the order of the goals in the Fabric and NeoForge version of Duckies.
+priv fn Server.choose(mut s: Server, mut d: Duck) -> u8 needs { marrow.Data, marrow.WorldRead } {
+    if d.n.sits { return SIT }
+    if d.n.tame && s.person(d.n.owner) is .Some(w) && w.dim == d.dim && apart(w.at, d.at) > (if d.does == FOLLOW { 2.0f64 } else { 10.0f64 }) {
+        d.to = w.at
+        d.look_at = w.id
+        return FOLLOW
+    }
+    if d.love > 0 && s.mate(d).is_some() { return BREED }
+    if !d.target.is_null() { return FIGHT }
+    if d.n.anger == 0 && (d.does == TEMPTED || d.bored == 0 && !consumable(d.held)) {
+        if s.nearest(d, SMELL, true) is .Some(w) {
+            d.to = w.at
+            d.look_at = w.id
+            return TEMPTED
+        }
+        // Whoever takes the food away has to wait a bit before it falls for that again.
+        if d.does == TEMPTED { d.bored = 100 }
+    }
+    if d.n.age < 0 && s.parent(d) is .Some(p) { d.to = p; return PARENT }
+    if d.does == STROLL && d.busy > 0 && apart((d.to.0, d.at.1, d.to.2), d.at) > 0.8f64 {
+        d.busy -= 1
+        return STROLL
+    }
+    if s.luck.one_in(120) && s.somewhere(d) is .Some(to) {
+        d.to = to
+        d.busy = 200
+        return STROLL
+    }
+    if d.sore == 0 && !consumable(d.held) && (d.does == FETCH || s.luck.one_in(10)) && s.item_near(d) is .Some((item, at)) {
+        d.item = item
+        d.to = at
+        return FETCH
+    }
+    REST
+}
+
+priv fn Server.mate(s: Server, d: Duck) -> Option<u64> {
+    let best: Option<u64> = .None
+    let least: f64 = FAMILY
+    for i in 0u64..s.ducks.len() {
+        let o: Duck = s.ducks[i]
+        if o.id == d.id || o.dim != d.dim || o.love <= 0 || !o.n.tame || !d.n.tame || o.lost > 0 || apart(o.at, d.at) > least { continue }
+        least = apart(o.at, d.at)
+        best = .Some(i)
+    }
+    best
+}
+
+/// Where the nearest grown duck is, when a duckling should go there.
+priv fn Server.parent(s: Server, d: Duck) -> Option<(f64, f64, f64)> {
+    let best: Option<(f64, f64, f64)> = .None
+    let least: f64 = if d.does == PARENT { CHASE } else { FAMILY }
+    for o in s.ducks {
+        if o.dim != d.dim || o.n.age < 0 || o.lost > 0 || apart(o.at, d.at) > least { continue }
+        least = apart(o.at, d.at)
+        best = .Some(o.at)
+    }
+    if least < 3.0f64 { .None } else { best }
+}
+
+/// A place at most 10 blocks away where a duck can stand or float.
+priv fn Server.somewhere(mut s: Server, d: Duck) -> Option<(f64, f64, f64)> needs { marrow.WorldRead } {
+    for _n in 0u64..5 {
+        let (x, z): (i32, i32) = (cell(d.at.0) + s.luck.to(21) - 10, cell(d.at.2) + s.luck.to(21) - 10)
+        if free_at(d.dim, x, cell(d.at.1), z, 4) is .Some(y) { return .Some((x.to_f64() + 0.5f64, y.to_f64(), z.to_f64() + 0.5f64)) }
+    }
+    .None
+}
+
+/// The height nearest to `y` with room for a duck, and with ground or water below it.
+priv fn free_at(dim: i32, x: i32, y: i32, z: i32, most: i32) -> Option<i32> needs { marrow.WorldRead } {
+    for off in 0i32..=most {
+        for at in [y + off, y - off] {
+            let here: u32 = facts(dim, x, at, z)
+            if here & (marrow.BLOCK_FLUID_ANY | marrow.BLOCK_FLUID_WATER | marrow.BLOCK_FLUID_LAVA | marrow.BLOCK_STURDY_DOWN | marrow.BLOCK_STURDY_UP) != 0 || here & marrow.BLOCK_KNOWN == 0 { continue }
+            if facts(dim, x, at - 1, z) & (marrow.BLOCK_STURDY_UP | marrow.BLOCK_FLUID_WATER) != 0 { return .Some(at) }
+        }
+    }
+    .None
+}
+
+/// The item that this duck wants most within 8 blocks, and of those the nearest.
+priv fn Server.item_near(s: Server, d: Duck) -> Option<(ai.EntityId, (f64, f64, f64))> needs { marrow.Data, marrow.WorldRead } {
+    let ids: [ai.EntityId; 128] = [ai.ENTITY_NULL; 128]
+    let n: u32 = marrow.WorldRead.entity_query_box(d.dim, vec((d.at.0 - 8.2f64, d.at.1 - 8.0f64, d.at.2 - 8.2f64)), vec((d.at.0 + 8.2f64, d.at.1 + 8.4f64, d.at.2 + 8.2f64)), mut ids)
+    let best: Option<(ai.EntityId, (f64, f64, f64))> = .None
+    let (most, least): (u8, f64) = (d.held, 100.0f64)
+    for i in 0u64..n.to_u64() {
+        let .Some(e) = marrow.WorldRead.entity_get(ids[i]) else { continue }
+        if e.type_hash != std.hash.xxh64("minecraft:item", 0) { continue }
+        let w: u8 = worth(marrow.WorldRead.entity_item(ids[i], 0))
+        let far: f64 = apart(spot(e.pos), d.at)
+        if !wants(w, d.held) || w < most || w == most && far >= least || !lies(ids[i]) { continue }
+        most = w
+        least = far
+        best = .Some((ids[i], spot(e.pos)))
+    }
+    best
+}
+
+/// Whether this item can be picked up already. Just after it was thrown it cannot.
+priv fn lies(item: ai.EntityId) -> bool needs { marrow.WorldRead } { marrow.WorldRead.entity_details(item) is .Some(x) && x.flags & marrow.ED_FLAG_PICKUP_DELAY == 0 }
+
+// ---------------------------------------------------------------- doing it
+
+priv fn walk(mut d: Duck, to: (f64, f64, f64), speed: f32) needs { marrow.WorldWrite } {
+    if d.path > 0 { return }
+    d.path = 10
+    let _: bool = marrow.WorldWrite.entity_move_to(d.id, vec(to), speed)
+}
+
+priv fn stand(mut d: Duck) needs { marrow.WorldWrite } {
+    if d.path > 0 { return }
+    d.path = 10
+    let _: bool = marrow.WorldWrite.entity_stop_navigation(d.id)
+}
+
+priv fn watch(mut d: Duck, who: u32) {
+    d.look = LOOK_AT
+    d.look_at = who
+    d.look_left = 5
+}
+
+priv fn Server.act(mut s: Server, mut d: Duck, e: marrow.EntityInfo, grounded: bool) needs { marrow.WorldRead, marrow.WorldWrite } {
+    if d.does == FOLLOW {
+        watch(mut d, d.look_at)
+        if apart(d.to, d.at) > 12.0f64 && d.path == 0 && s.jump_to(mut d) { return }
+        walk(mut d, d.to, 1.0f32)
+    } else if d.does == BREED {
+        let .Some(j) = s.mate(d) else { return }
+        watch(mut d, low(s.ducks[j].id))
+        if apart(s.ducks[j].at, d.at) < 1.0f64 { stand(mut d) } else { walk(mut d, s.ducks[j].at, 1.0f32) }
+        // `busy` counts how long they have been together.
+        d.busy += 1
+        if d.busy >= 60 && apart(s.ducks[j].at, d.at) < 3.0f64 { s.breed(mut d, j) }
+    } else if d.does == FIGHT { s.fight(mut d, e, grounded) }
+    else if d.does == TEMPTED {
+        watch(mut d, d.look_at)
+        if apart(d.to, d.at) < 2.5f64 { stand(mut d) } else { walk(mut d, d.to, 1.0f32) }
+    } else if d.does == PARENT { walk(mut d, d.to, 1.1f32) }
+    else if d.does == STROLL {
+        // One way is enough, unless something pushed it off.
+        if d.busy % 40 == 0 { walk(mut d, d.to, 1.0f32) }
+    } else if d.does == FETCH { walk(mut d, d.to, 1.2f32) }
+    if d.does != BREED && d.does != STROLL { d.busy = 0 }
+}
+
+/// Its owner is too far away to walk: it comes along with a jump through space, as wolves and cats do.
+priv fn Server.jump_to(mut s: Server, mut d: Duck) -> bool needs { marrow.WorldRead, marrow.WorldWrite } {
+    for _n in 0u64..10 {
+        let (dx, dz): (i32, i32) = (s.luck.to(7) - 3, s.luck.to(7) - 3)
+        if std.num.max(dx, 0 - dx) < 2 && std.num.max(dz, 0 - dz) < 2 { continue }
+        let (x, z): (i32, i32) = (cell(d.to.0) + dx, cell(d.to.2) + dz)
+        let .Some(y) = free_at(d.dim, x, cell(d.to.1), z, 1) else { continue }
+        let to: (f64, f64, f64) = (x.to_f64() + 0.5f64, y.to_f64(), z.to_f64() + 0.5f64)
+        let _: bool = marrow.WorldWrite.entity_stop_navigation(d.id)
+        let _: ai.EntityId = marrow.WorldWrite.entity_teleport(d.id, d.dim, vec(to), 0.0f32, 0.0f32, 0)
+        d.at = to
+        d.path = 10
+        return true
+    }
+    false
+}
+
+priv fn Server.breed(mut s: Server, mut d: Duck, j: u64) needs { marrow.WorldRead, marrow.WorldWrite } {
+    let n: Nature = Nature.new()
+    n.color = baby_color(d.n.color, s.ducks[j].n.color, s.luck.one_in(2))
+    n.age = BABY_AGE
+    n.tame = d.n.tame
+    n.owner = d.n.owner
+    // It is made after this tick, with what it is already in it. `meet` reads that. Not with `spawn_entity_nbt_now`: Marrow then skips
+    // the event that players see it.
+    let _: ai.EntityId = marrow.WorldWrite.spawn_entity_nbt(d.dim, vec(d.at), std.hash.xxh64(DUCK, 0), "{data:{\"marrow:mods\":{duckies:${n.snbt()}}}}")
+    d.n.age = BREED_WAIT
+    d.love = 0
+    d.busy = 0
+    d.changed = true
+    s.ducks[j].n.age = BREED_WAIT
+    s.ducks[j].love = 0
+    s.ducks[j].changed = true
+    puff(d, "minecraft:heart", 7)
+    if marrow.WorldRead.game_rule_bool(d.dim, std.hash.xxh64("minecraft:mob_drops", 0)) ?? true { let _: bool = marrow.WorldWrite.spawn_xp_orb(d.dim, vec(d.at), 1 + s.luck.to(7)) }
+}
+
+priv fn Server.fight(mut s: Server, mut d: Duck, e: marrow.EntityInfo, grounded: bool) needs { marrow.WorldRead, marrow.WorldWrite } {
+    let .Some(t) = marrow.WorldRead.entity_get(d.target) else { return }
+    watch(mut d, low(d.target))
+    walk(mut d, spot(t.pos), 1.0f32)
+    let (x, z): (f64, f64) = (t.pos.x - d.at.0, t.pos.z - d.at.2)
+    let far: f64 = std.f64.sqrt(x * x + z * z)
+    if grounded && far > 2.0f64 && far < 4.0f64 && s.luck.one_in(5) {
+        let _: bool = marrow.WorldWrite.entity_set_velocity(d.id, (x / far * 0.4f64 + e.vel.x * 0.2f64).to_f32(), 0.4f32, (z / far * 0.4f64 + e.vel.z * 0.2f64).to_f32())
+    }
+    // As far as other mobs reach: 0.83 blocks out of their own box.
+    let r: f64 = 0.83f64
+    let near: bool = e.bb_min.x - r < t.bb_max.x && e.bb_max.x + r > t.bb_min.x && e.bb_min.z - r < t.bb_max.z && e.bb_max.z + r > t.bb_min.z && e.bb_min.y < t.bb_max.y && e.bb_max.y > t.bb_min.y
+    if d.strike > 0 || !near { return }
+    d.strike = 20
+    // Ten, and more with a sword in its beak.
+    let harm: f64 = marrow.WorldRead.entity_attr_value(d.id, std.hash.xxh64("minecraft:attack_damage", 0)) ?? 10.0f64
+    let _: marrow.DamageEvent = marrow.WorldWrite.apply_damage(d.target, std.hash.xxh64("minecraft:mob_attack", 0), harm.to_f32(), d.id)
+}
+
+/// Where it looks. Marrow tells players nothing about heads, so the client gets this from us and does the same.
+priv fn Server.glance(mut s: Server, mut d: Duck) needs { marrow.WorldRead, marrow.WorldWrite } {
+    if d.look_left > 0 { d.look_left -= 1 } else if d.does == REST || d.does == SIT {
+        d.look = LOOK_AHEAD
+        d.look_at = 0
+        if s.luck.one_in(50) && s.nearest(d, 6.0f64, false) is .Some(w) {
+            watch(mut d, w.id)
+            d.look_left = 40 + s.luck.to(40)
+        } else if s.luck.one_in(50) {
+            d.look = LOOK_YAW
+            d.look_at = s.luck.to(360).to_u32()
+            d.look_left = 20 + s.luck.to(20)
+        }
+    } else {
+        d.look = LOOK_AHEAD
+        d.look_at = 0
+    }
+    if d.look == LOOK_AT && marrow.WorldRead.entity_get(ai.EntityId.from_parts(d.look_at, 1)) is .Some(t) {
+        let high: f64 = (marrow.WorldRead.entity_eye_height(ai.EntityId.from_parts(d.look_at, 1)) ?? 0.4f32).to_f64()
+        let _: bool = marrow.WorldWrite.entity_look_at(d.id, marrow.Vec3d { x: t.pos.x, y: t.pos.y + high, z: t.pos.z })
+    } else if d.look == LOOK_YAW {
+        let a: f64 = d.look_at.to_f64() * PI / 180.0f64
+        let _: bool = marrow.WorldWrite.entity_look_at(d.id, marrow.Vec3d { x: d.at.0 - std.f64.sin(a) * 8.0f64, y: d.at.1 + 0.37f64, z: d.at.2 + std.f64.cos(a) * 8.0f64 })
+    }
+}
+
+// ---------------------------------------------------------------- holding things
+
+priv fn hold(d: Duck, h: marrow.StackHandle) needs { marrow.WorldWrite } { let _: bool = marrow.WorldWrite.entity_equip_set(d.id, 0, h.key.bits, h.aux_val.to_u32(), if h.amount > 0 { 1u32 } else { 0u32 }) }
+
+priv fn crumbs(d: Duck, item: u64) needs { marrow.WorldWrite } {
+    let _: bool = marrow.WorldWrite.spawn_particle(d.dim, std.hash.xxh64("minecraft:item", 0), marrow.Vec3d { x: d.at.0, y: d.at.1 + 0.2f64, z: d.at.2 }, marrow.Vec3d { x: 0.2f64, y: 0.1f64, z: 0.2f64 }, 0.05f32, 7, item, marrow.PARTICLE_FLAG_ITEM)
+}
+
+priv fn Server.consume(mut s: Server, mut d: Duck) needs { marrow.WorldRead, marrow.WorldWrite } {
+    let h: marrow.StackHandle = marrow.WorldRead.entity_item(d.id, 0)
+    d.fed = 0
+    if !potion(h) {
+        hold(d, marrow.stack_handle_empty())
+        d.held = NOTHING
+        return eat(d, h.key.bits)
+    }
+    let effects: [marrow.EntityEffect; 32] = [marrow.entity_effect_empty(); 32]
+    let n: u32 = marrow.WorldRead.item_potion_effects(h.key.bits, h.aux_val.to_u32(), mut effects)
+    for i in 0u64..n.to_u64() {
+        let x: marrow.EntityEffect = effects[i]
+        // Healing and harming take no time at all, and -1 is forever.
+        let long: i32 = if x.duration_ticks < 0 { 1_000_000 } else { std.num.max(1, x.duration_ticks) }
+        let _: bool = marrow.WorldWrite.entity_effect_ex(d.id.bits, x.effect_hash, long, x.amplifier.to_u8(), marrow.EFFECT_APPLY_SHOW_PARTICLES)
+    }
+    let bottle: marrow.StackHandle = marrow.stack_handle_empty()
+    bottle.key = resource.key_from_bits(std.hash.xxh64("minecraft:glass_bottle", 0))
+    bottle.amount = 1
+    hold(d, bottle)
+    d.held = THING
+    sound(d, "minecraft:entity.generic.drink", 1.0f32)
+    if s.person(d.giver) is .Some(w) { let _: bool = marrow.WorldWrite.grant_advancement(w.id, "duckies:lemonade_stand", "fed_potion") }
+    d.giver = (0, 0)
+}
+
+priv fn eat(d: Duck, item: u64) needs { marrow.WorldWrite } {
+    sound(d, "minecraft:entity.generic.eat", 1.0f32)
+    crumbs(d, item)
+    let _: bool = marrow.WorldWrite.entity_heal(d.id, 2.0f32)
+}
+
+/// Takes one of an item that it stands on, and spits out what it had.
+priv fn Server.pick_up(mut s: Server, mut d: Duck, e: marrow.EntityInfo) needs { marrow.Data, marrow.WorldRead, marrow.WorldWrite } {
+    let ids: [ai.EntityId; 32] = [ai.ENTITY_NULL; 32]
+    let n: u32 = marrow.WorldRead.entity_query_box(d.dim, vec((e.bb_min.x - 1.0f64, e.bb_min.y - 0.1f64, e.bb_min.z - 1.0f64)), vec((e.bb_max.x + 1.0f64, e.bb_max.y, e.bb_max.z + 1.0f64)), mut ids)
+    if n < 2 { return }
+    for i in 0u64..n.to_u64() {
+        let .Some(it) = marrow.WorldRead.entity_get(ids[i]) else { continue }
+        if it.type_hash != std.hash.xxh64("minecraft:item", 0) || !wants(worth(marrow.WorldRead.entity_item(ids[i], 0)), d.held) { continue }
+        let .Some(x) = marrow.WorldRead.entity_details(ids[i]) else { continue }
+        if x.flags & marrow.ED_FLAG_PICKUP_DELAY != 0 || !(marrow.WorldRead.game_rule_bool(d.dim, std.hash.xxh64("minecraft:mob_griefing", 0)) ?? true) { continue }
+        let old: marrow.StackHandle = marrow.WorldRead.entity_item(d.id, 0)
+        let new: marrow.StackHandle = marrow.WorldWrite.entity_item_take(ids[i], 1)
+        if new.amount <= 0 { continue }
+        if old.amount > 0 {
+            let a: f64 = e.yaw.to_f64() * PI / 180.0f64
+            let _: bool = marrow.WorldWrite.drop_item_ex(d.dim, vec((d.at.0 - std.f64.sin(a), d.at.1 + 1.0f64, d.at.2 + std.f64.cos(a))), vec((0.0f64, 0.0f64, 0.0f64)), old, 40)
+            sound(d, "minecraft:entity.fox.spit", 1.0f32)
+        }
+        hold(d, new)
+        d.held = worth(new)
+        d.fed = 0
+        let who: (u64, u64) = if x.flags & marrow.ED_FLAG_HAS_OWNER != 0 { (x.owner_uuid_hi, x.owner_uuid_lo) } else { (0, 0) }
+        d.giver = if potion(new) { who } else { (0, 0) }
+        if marrow.stack_has_tag(new, "minecraft:swords") && s.person(who) is .Some(w) { let _: bool = marrow.WorldWrite.grant_advancement(w.id, "duckies:peace_was_never_an_option", "gave_sword") }
+        return
+    }
+}
+
+// ---------------------------------------------------------------- a player clicks it
+
+/// Whether this player clicked a duck in this tick or the one before.
+pub fn Server.just_clicked(s: Server, player: u32) -> bool {
+    for (p, _) in s.clicks { if p == player { return true } }
+    false
+}
+
+priv fn hand_slot(player: u32, hand: u8) -> u16 needs { marrow.WorldRead } { if hand == 0 { marrow.WorldRead.player_selected_slot(player.to_u64()).to_u16() } else { OFF_HAND } }
+
+/// Takes one out of the hand, except in creative.
+pub fn take_one(player: u32, hand: u8) needs { marrow.WorldRead, marrow.WorldWrite } {
+    if marrow.WorldRead.player_vitals(player) is .Some(v) && v.game_mode == marrow.GAME_MODE_CREATIVE { return }
+    let slot: u16 = hand_slot(player, hand)
+    let h: marrow.StackHandle = marrow.WorldRead.player_slot_get(player, slot)
+    if h.amount > 0 { let _ = marrow.WorldWrite.player_inventory_transfer(player, slot, h.key.bits, (h.aux_val & 0xFFFFFFFF).to_u32(), -1, 0, false) }
+}
+
+/// True when it was for the duck, and Minecraft should do nothing with it.
+pub fn Server.clicked(mut s: Server, e: marrow.EntityInteractEvent) -> bool needs { marrow.Data, marrow.WorldRead, marrow.WorldWrite } {
+    if s.just_clicked(e.player_id) { return true }
+    s.meet(e.target_id)
+    let .Some(i) = s.find(e.target_id) else { return false }
+    let d: Duck = s.ducks[i]
+    if !s.answer(mut d, e) { return false }
+    s.ducks[i] = d
+    s.clicks.push((e.player_id, s.tick))
+    let _: bool = marrow.WorldWrite.player_swing(e.player_id, e.hand)
+    true
+}
+
+priv fn Server.answer(mut s: Server, mut d: Duck, e: marrow.EntityInteractEvent) -> bool needs { marrow.Data, marrow.WorldRead, marrow.WorldWrite } {
+    let .Some(x) = marrow.WorldRead.entity_details(d.id) else { return false }
+    // Minecraft itself knows what to do with these.
+    for name in ["lead", "name_tag"] { if e.item_hash == std.hash.xxh64("minecraft:${name}", 0) { return false } }
+    if x.flags & marrow.ED_FLAG_LEASHED != 0 && e.item_hash == 0 { return false }
+    let uuid: (u64, u64) = marrow.WorldRead.player_uuid(e.player_id) ?? (0, 0)
+    let weed: bool = e.item_hash == std.hash.xxh64(WEED_ID, 0)
+    let food: bool = e.item_hash != 0 && marrow.stack_has_tag(marrow.WorldRead.player_slot_get(e.player_id, hand_slot(e.player_id, e.hand)), "duckies:duck_edible")
+    let hurt: bool = x.health < x.max_health
+
+    if !d.n.tame && weed {
+        take_one(e.player_id, e.hand)
+        if s.luck.one_in(3) {
+            d.n.tame = true
+            d.n.owner = uuid
+            d.n.sits = true
+            d.n.anger = 0
+            d.n.foe = (0, 0)
+            d.target = ai.ENTITY_NULL
+            d.changed = true
+            puff(d, "minecraft:heart", 7)
+            let _: bool = marrow.WorldWrite.grant_advancement(e.player_id, "duckies:i_love_you", "tamed_duck")
+        } else { puff(d, "minecraft:smoke", 7) }
+        return true
+    }
+    if food && hurt {
+        take_one(e.player_id, e.hand)
+        eat(d, e.item_hash)
+        return true
+    }
+    if !d.n.tame { return false }
+    for c in 0u64..COLORS.len() {
+        if e.item_hash != std.hash.xxh64("minecraft:${COLORS[c]}_dye", 0) { continue }
+        if d.n.color != c.to_u8() {
+            d.n.color = c.to_u8()
+            d.changed = true
+            take_one(e.player_id, e.hand)
+        }
+        return true
+    }
+    if weed && (d.n.age < 0 || d.n.age == 0 && d.love == 0) {
+        take_one(e.player_id, e.hand)
+        if d.n.age < 0 {
+            d.n.age = fed_age(d.n.age)
+            puff(d, "minecraft:happy_villager", 5)
+            if d.n.age == 0 { size(d) }
+        } else {
+            d.love = LOVE_TICKS
+            puff(d, "minecraft:heart", 7)
+        }
+        d.changed = true
+        return true
+    }
+    if uuid != d.n.owner { return false }
+    d.n.sits = !d.n.sits
+    d.target = ai.ENTITY_NULL
+    d.changed = true
+    true
+}
+
+// ---------------------------------------------------------------- pain
+
+/// Somebody was hurt, not always a duck: tame ducks stand up for their owner.
+pub fn Server.pain(mut s: Server, ev: marrow.LivingDamagedEvent) needs { marrow.WorldRead, marrow.WorldWrite } {
+    if s.find(ev.victim) is .Some(i) {
+        let d: Duck = s.ducks[i]
+        d.n.sits = false
+        d.changed = true
+        d.sore = 100
+        s.ducks[i] = d
+        if ev.damage >= ev.health_before { return s.last_words(d) }
+        s.voice(d, "hurt")
+        let .Some(foe) = marrow.WorldRead.entity_uuid(ev.attacker) else { return }
+        s.set_on(i, ev.attacker, foe)
+        // The others in the flock saw it. Tame ones only care about their own family.
+        for k in 0u64..s.ducks.len() {
+            let o: Duck = s.ducks[k]
+            if k == i || o.dim != d.dim || !o.target.is_null() || o.n.sits || apart(o.at, d.at) > CHASE || o.n.tame != d.n.tame || o.n.tame && o.n.owner != d.n.owner { continue }
+            s.set_on(k, ev.attacker, foe)
+        }
+        return
+    }
+    if ev.attacker.is_null() { return }
+    let (victim, attacker) = (s.person_of(ev.victim), s.person_of(ev.attacker))
+    for k in 0u64..s.ducks.len() {
+        let d: Duck = s.ducks[k]
+        if !d.n.tame || d.n.sits || d.dim != ev.dim { continue }
+        let other: ai.EntityId = if victim is .Some(u) && u == d.n.owner { ev.attacker } else if attacker is .Some(u) && u == d.n.owner { ev.victim } else { continue }
+        if s.may_hurt(d, other) { s.ducks[k].target = other }
+    }
+}
+
+priv fn Server.person_of(s: Server, id: ai.EntityId) -> Option<(u64, u64)> {
+    for w in s.people { if marrow.player_entity(w.id) == id { return .Some(w.uuid) } }
+    .None
+}
+
+priv fn Server.set_on(mut s: Server, i: u64, who: ai.EntityId, uuid: (u64, u64)) {
+    if !s.may_hurt(s.ducks[i], who) { return }
+    s.ducks[i].target = who
+    if s.ducks[i].n.tame { return }
+    // 20 to 39 seconds.
+    s.ducks[i].n.anger = 400 + s.luck.to(381)
+    s.ducks[i].n.foe = uuid
+    s.ducks[i].changed = true
+}
+
+/// It drops what it holds. Minecraft would do that only sometimes.
+priv fn Server.last_words(mut s: Server, d: Duck) needs { marrow.WorldRead, marrow.WorldWrite } {
+    let h: marrow.StackHandle = marrow.WorldRead.entity_item(d.id, 0)
+    // This one may still save it.
+    if h.amount <= 0 || h.key.bits == std.hash.xxh64("minecraft:totem_of_undying", 0) || !(marrow.WorldRead.game_rule_bool(d.dim, std.hash.xxh64("minecraft:mob_drops", 0)) ?? true) { return }
+    hold(d, marrow.stack_handle_empty())
+    let _: bool = marrow.WorldWrite.drop_item_ex(d.dim, vec(d.at), vec((0.0f64, 0.2f64, 0.0f64)), h, 10)
+}
+
+/// `killer` is a player, or 0.
+pub fn Server.died(mut s: Server, id: ai.EntityId, killer: u32) needs { marrow.WorldRead, marrow.WorldWrite } {
+    let .Some(i) = s.find(id) else { return }
+    let d: Duck = s.ducks[i]
+    let _ = try s.ducks.swap_remove(i)
+    s.voice(d, "death")
+    if killer != 0 && d.n.age >= 0 && (marrow.WorldRead.game_rule_bool(d.dim, std.hash.xxh64("minecraft:mob_drops", 0)) ?? true) { let _: bool = marrow.WorldWrite.spawn_xp_orb(d.dim, vec(d.at), 1 + s.luck.to(3)) }
+}
+
+pub fn Server.gone(mut s: Server, id: ai.EntityId) { if s.find(id) is .Some(i) { let _ = try s.ducks.swap_remove(i) } }
+
+/// Somebody sees this duck for the first time, so they have to know how it looks.
+pub fn Server.show(mut s: Server, id: ai.EntityId, player: u32) needs { marrow.Net, marrow.WorldRead, marrow.WorldWrite } {
+    s.meet(id)
+    if s.find(id) is .Some(i) { let _: bool = marrow.Net.send_player(player, seen_channel(), s.ducks[i].said.bytes().view_of()) }
+}

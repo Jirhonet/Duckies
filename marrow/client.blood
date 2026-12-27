@@ -1,0 +1,218 @@
+namespace duckies
+
+// How ducks look. Marrow draws nothing for an entity of its own but its shadow and what is attached to it. So a duck is a
+// handful of item models from `items/duck/`, moved every frame. What the client cannot see comes from the server, see `Seen`.
+
+/// How far away ducks are still drawn, in blocks. Minecraft shows them until 5 chunks.
+priv const DRAW_FAR: f64 = 96.0f64
+priv const NO_LOOK: u32 = 0xFFFFFFFF
+
+// The models that are always the same. After these come 16 heads and 16 bodies of tame ducks, by color.
+priv const HEAD: u64 = 0
+priv const HEAD_ANGRY: u64 = 1
+priv const BODY: u64 = 2
+priv const FOOT: u64 = 3
+priv const TAME_HEAD: u64 = 4
+priv const TAME_BODY: u64 = 20
+priv const LOOKS: u64 = 36
+
+/// What moves smoothly between two ticks.
+@derive(Copy)
+priv struct Moves {
+    /// How far the feet have walked, and how fast they go.
+    pub steps: f32
+    pub pace: f32
+    pub yaw: f32
+    pub pitch: f32
+}
+
+@derive(Copy)
+priv struct Drawn {
+    pub id: ai.EntityId
+    pub seen: Seen
+    pub lost: i32
+    pub fresh: bool
+    pub at: (f64, f64, f64)
+    pub was: Moves
+    pub now: Moves
+    pub airborne: bool
+    pub hidden: bool
+    pub age: i32
+    /// The yaw of the head and the body in the world, and how long the head has been still. Minecraft keeps the body for
+    /// itself, so this repeats its rules.
+    pub head: f32
+    pub body: f32
+    pub steady: f32
+    pub still: i32
+}
+
+pub struct Client { pub ducks: Vec<Drawn>, pub looks: Vec<u32>, pub tick: u64, pub ticked: u64 }
+
+pub fn Client.new() -> Client { Client { ducks: [], looks: Vec.filled<u32>(LOOKS, 0), tick: 0, ticked: 0 } }
+
+/// Server to client: a `Seen`.
+pub fn seen_channel() -> u64 { marrow.channel_hash("duckies:seen") }
+
+// ---------------------------------------------------------------- models
+
+/// The number that Marrow has for one of our models.
+priv fn Client.look(mut c: Client, k: u64) -> u32 needs { marrow.Ui } {
+    if c.looks[k] == 0 {
+        let name: str = if k == HEAD { "head" } else if k == HEAD_ANGRY { "head_angry" } else if k == BODY { "body" } else if k == FOOT { "foot" } else if k < TAME_BODY { "head_tame" } else { "body_tame" }
+        let paint: str = if k < TAME_HEAD { "" } else { ",\"minecraft:dyed_color\":${PAINT[(k - TAME_HEAD) % 16]}" }
+        c.looks[k] = marrow.Ui.component_intern_snbt_client(0, marrow.SNBT_ITEM_COMPONENTS, "{\"minecraft:item_model\":\"duckies:duck/${name}\"${paint}}")
+    }
+    c.looks[k]
+}
+
+// ---------------------------------------------------------------- every tick
+
+priv fn Client.find(mut c: Client, id: ai.EntityId) -> u64 {
+    for i in 0u64..c.ducks.len() { if c.ducks[i].id == id { return i } }
+    let still: Moves = Moves { steps: 0.0f32, pace: 0.0f32, yaw: 0.0f32, pitch: 0.0f32 }
+    c.ducks.push(Drawn {
+        id, seen: seen_of(low(id), Nature.new()), lost: 0, fresh: true, at: (0.0f64, 0.0f64, 0.0f64), was: still, now: still, airborne: false, hidden: false, age: 0,
+        head: 0.0f32, body: 0.0f32, steady: 0.0f32, still: 0
+    })
+    c.ducks.len() - 1
+}
+
+pub fn Client.step(mut c: Client) needs { marrow.Core, marrow.Net, marrow.WorldRead } {
+    c.tick += 1
+    c.ticked = marrow.Core.monotonic_ns()
+    // Marrow forgets these numbers when the world changes. It gives the same one for the same patch, so asking again is free.
+    if c.tick % 20 == 0 { c.looks = Vec.filled<u32>(LOOKS, 0) }
+    let raw: [u8; 16] = [0u8; 16]
+    for _n in 0u64..1024 {
+        let .Some((_, len)) = marrow.Net.recv(seen_channel(), mut raw) else { break }
+        let .Some(s) = Seen.read(raw[0..std.num.min(len.to_u64(), 16)]) else { continue }
+        let i: u64 = c.find(ai.EntityId.from_parts(s.entity, 1))
+        c.ducks[i].seen = s
+    }
+    let .Some((p, _, _)) = marrow.WorldRead.player_pose(0) else { return }
+    let dim: i32 = marrow.WorldRead.player_dim(0)
+    let ids: Vec<ai.EntityId> = Vec.filled<ai.EntityId>(1024, ai.ENTITY_NULL)
+    let n: u32 = marrow.WorldRead.entity_query_box(dim, marrow.Vec3d { x: p.x - DRAW_FAR, y: p.y - DRAW_FAR, z: p.z - DRAW_FAR }, marrow.Vec3d { x: p.x + DRAW_FAR, y: p.y + DRAW_FAR, z: p.z + DRAW_FAR }, mut ids.view_of_mut())
+    for i in 0u64..c.ducks.len() { c.ducks[i].lost += 1 }
+    for k in 0u64..n.to_u64() {
+        let .Some(e) = marrow.WorldRead.entity_get(ids[k]) else { continue }
+        if e.type_hash != std.hash.xxh64(DUCK, 0) { continue }
+        let i: u64 = c.find(ids[k])
+        let d: Drawn = c.ducks[i]
+        d.move_on(e)
+        c.ducks[i] = d
+    }
+    let i: u64 = 0
+    while i < c.ducks.len() { if c.ducks[i].lost > 100 { let _ = try c.ducks.swap_remove(i) } else { i += 1 } }
+}
+
+/// `from`, turned so that it is at most `most` degrees away from `to`.
+priv fn within(from: f32, to: f32, most: f32) -> f32 { to - std.num.max(0.0f32 - most, std.num.min(most, wrapped(to - from))) }
+
+priv fn Drawn.move_on(mut d: Drawn, e: marrow.EntityInfo) needs { marrow.WorldRead } {
+    d.lost = 0
+    d.age += 1
+    let at: (f64, f64, f64) = (e.pos.x, e.pos.y, e.pos.z)
+    if d.fresh {
+        d.fresh = false
+        d.at = at
+        d.head = e.yaw
+        d.body = e.yaw
+        d.steady = e.yaw
+    }
+    d.was = d.now
+    d.hidden = e.flags & marrow.ENTITY_FLAG_INVISIBLE_TO_LOCAL != 0
+    let (x, z): (f64, f64) = (at.0 - d.at.0, at.2 - d.at.2)
+    d.at = at
+    let went: f64 = std.f64.sqrt(x * x + z * z)
+    d.now.pace += (std.f64.min(went * 4.0f64, 1.0f64).to_f32() - d.now.pace) * 0.4f32
+    d.now.steps += d.now.pace
+
+    let floats: bool = facts(e.dim, cell(at.0), cell(at.1 - 0.1f64), cell(at.2)) & marrow.BLOCK_FLUID_WATER != 0
+    d.airborne = e.flags & marrow.ENTITY_FLAG_ON_GROUND == 0 && !floats && !d.seen.sits
+
+    let (want, tilt): (f32, f32) = (d.body, 0.0f32)
+    if d.seen.look == LOOK_YAW { want = d.seen.at.to_f32() }
+    let who: ai.EntityId = ai.EntityId.from_parts(d.seen.at, 1)
+    if d.seen.look == LOOK_AT && marrow.WorldRead.entity_get(who) is .Some(t) {
+        let (tx, tz): (f64, f64) = (t.pos.x - at.0, t.pos.z - at.2)
+        let up: f64 = t.pos.y + (marrow.WorldRead.entity_eye_height(who) ?? 0.4f32).to_f64() - at.1 - 0.37f64
+        want = yaw_to(tx, tz)
+        tilt = 0.0f32 - degrees(std.f64.atan2(up, std.f64.sqrt(tx * tx + tz * tz)))
+    }
+    d.head = toward(d.head, want, 10.0f32)
+    d.now.pitch = toward(d.now.pitch, std.num.max(-40.0f32, std.num.min(40.0f32, tilt)), 10.0f32)
+    if went > 0.0005f64 {
+        d.body = e.yaw
+        d.head = within(d.head, d.body, 75.0f32)
+        d.steady = d.head
+        d.still = 0
+    } else if std.num.max(wrapped(d.head - d.steady), 0.0f32 - wrapped(d.head - d.steady)) > 15.0f32 {
+        d.still = 0
+        d.steady = d.head
+        d.body = within(d.body, d.head, 75.0f32)
+    } else {
+        d.still += 1
+        if d.still > 10 { d.body = within(d.body, d.head, 75.0f32 * (1.0f32 - std.num.min(10, d.still - 10).to_f32() / 10.0f32)) }
+    }
+    d.now.yaw = wrapped(d.head - d.body)
+}
+
+// ---------------------------------------------------------------- every frame
+
+priv fn part(look: u32, x: f64, y: f64, z: f64, turn: (f32, f32, f32), scale: f32) -> marrow.EntityAttachment {
+    marrow.EntityAttachment {
+        bone: marrow.ATTACH_BONE_ROOT, kind: marrow.ATTACH_KIND_ITEM, display_ctx: marrow.ITEM_DISPLAY_NONE, flags: marrow.ATTACH_FLAG_HURT_OVERLAY,
+        item_hash: std.hash.xxh64(WEED_ID, 0), meta_id: look,
+        tx: (x / 16.0f64).to_f32(), ty: (y / 16.0f64).to_f32(), tz: (z / 16.0f64).to_f32(), rx: turn.0, ry: turn.1, rz: turn.2, sx: scale, sy: scale, sz: scale, tint_rgba: 0xFFFFFFFF
+    }
+}
+
+priv fn mix(a: f32, b: f32, part: f32) -> f32 { a + (b - a) * part }
+
+/// How a foot is turned. The other one is half a step ahead.
+priv fn swing(steps: f32, pace: f32, ahead: f64) -> f32 { degrees(std.f64.cos(steps.to_f64() * 0.6662f64 + ahead) * 1.4f64 * pace.to_f64()) }
+
+/// Puts the parts of each duck where they belong. The numbers are pixels in the model of a mob: y goes down, the ground is at 24
+/// and the duck looks to -z.
+pub fn Client.draw(mut c: Client) needs { marrow.Core, marrow.Gpu, marrow.Ui, marrow.WorldRead } {
+    let part_tick: f32 = std.f64.min(1.0f64, (marrow.Core.monotonic_ns() - c.ticked).to_f64() / 50_000_000.0f64).to_f32()
+    for i in 0u64..c.ducks.len() {
+        let d: Drawn = c.ducks[i]
+        if d.lost > 0 { continue }
+        if d.hidden {
+            let _: bool = marrow.Gpu.entity_attachments_set(d.id, [])
+            continue
+        }
+        let tame: bool = d.seen.tame
+        let paint: u64 = d.seen.color.to_u64()
+        let head: u32 = c.look(if tame { TAME_HEAD + paint } else if d.seen.angry { HEAD_ANGRY } else { HEAD })
+        let body: u32 = c.look(if tame { TAME_BODY + paint } else { BODY })
+        let foot: u32 = c.look(FOOT)
+        if head == NO_LOOK || body == NO_LOOK || foot == NO_LOOK { continue }
+
+        let down: f64 = if d.seen.sits { 1.0f64 } else { 0.0f64 }
+        let (yaw, pitch): (f32, f32) = (d.was.yaw + wrapped(d.now.yaw - d.was.yaw) * part_tick, mix(d.was.pitch, d.now.pitch, part_tick))
+        let (steps, pace): (f32, f32) = if d.airborne { ((d.age.to_f32() + part_tick) * 1.75f32, 1.0f32) } else { (mix(d.was.steps, d.now.steps, part_tick) * (if d.seen.baby { 3.0f32 } else { 1.0f32 }), mix(d.was.pace, d.now.pace, part_tick)) }
+
+        // A duckling has a big head. The rest is small because the whole entity is, see `size`.
+        let (big, neck, front): (f32, f64, f64) = if d.seen.baby { (1.5f32, 19.05f64, -2.25f64) } else { (1.0f32, 19.0f64, -2.5f64) }
+        let list: Vec<marrow.EntityAttachment> = [
+            part(head, 0.0f64, neck + down, front, head_turn(yaw, pitch), big),
+            part(body, 0.0f64, 21.0f64 + down, 0.0f64, (0.0f32, 0.0f32, 180.0f32), 1.0f32),
+            part(foot, -2.0f64, 23.0f64 + down, 0.5f64, (swing(steps, pace, 0.0f64), 0.0f32, 180.0f32), 1.0f32),
+            part(foot, 1.0f64, 23.0f64 + down, 0.5f64, (swing(steps, pace, PI), 0.0f32, 180.0f32), 1.0f32),
+        ]
+        let held: marrow.StackHandle = marrow.WorldRead.entity_item(d.id, 0)
+        if held.amount > 0 {
+            // Flat in its beak.
+            let (x, y, z) = on_head(yaw, pitch, -0.5f64 * big.to_f64(), -2.5f64 * big.to_f64())
+            let a: marrow.EntityAttachment = part(held.aux_val.to_u32(), x, neck + down + y, front + z, head_turn(yaw, pitch + 90.0f32), big)
+            a.item_hash = held.key.bits
+            a.display_ctx = marrow.ITEM_DISPLAY_GROUND
+            a.flags = 0
+            list.push(a)
+        }
+        let _: bool = marrow.Gpu.entity_attachments_set(d.id, list.view_of())
+    }
+}

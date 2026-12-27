@@ -1,0 +1,95 @@
+namespace duckies
+
+// What Marrow calls. The work is in server.blood (behaviour), weed.blood (duckweed) and client.blood (drawing).
+
+pub struct State { pub client: Client, pub server: Server }
+
+pub fn State.new() -> State { State { client: Client.new(), server: Server.new() } }
+
+pub fn on_world_load() needs { marrow.Core } {
+    let .Some(lease) = move marrow.state_claim<State>(|| State.new()) else { return marrow.Core.log(marrow.LogLevel.Warn, "state was busy during world load") }
+    lease.value = State.new()
+    marrow.state_release<State>(move lease)
+}
+
+pub fn on_server_tick() needs { marrow.Core, marrow.Data, marrow.Net, marrow.WorldRead, marrow.WorldWrite } {
+    let .Some(lease) = move marrow.state_claim<State>(|| State.new()) else { return }
+    lease.value.server.step()
+    marrow.state_release<State>(move lease)
+}
+
+pub fn on_client_tick() -> bool needs { marrow.Core, marrow.Net, marrow.WorldRead } {
+    let .Some(lease) = move marrow.state_claim<State>(|| State.new()) else { return false }
+    lease.value.client.step()
+    marrow.state_release<State>(move lease)
+    false
+}
+
+pub fn on_frame_begin() -> u32 needs { marrow.Core, marrow.Gpu, marrow.Ui, marrow.WorldRead } {
+    let .Some(lease) = move marrow.state_claim<State>(|| State.new()) else { return 0 }
+    lease.value.client.draw()
+    marrow.state_release<State>(move lease)
+    0
+}
+
+/// A player uses an item, on the server. True when it was duckweed: we place that ourselves.
+pub fn on_item_action() -> bool needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite } {
+    let e: marrow.EventContext = marrow.Core.event_context()
+    if !marrow.event_is_plain_item_use(e) || e.item_hash != std.hash.xxh64(WEED_ID, 0) { return false }
+    let .Some(lease) = move marrow.state_claim<State>(|| State.new()) else { return false }
+    let fed: bool = lease.value.server.just_clicked(e.player_id)
+    marrow.state_release<State>(move lease)
+    if !fed { plant(e) }
+    marrow.Core.cancel_event()
+    true
+}
+
+pub fn on_entity_interact() -> bool needs { marrow.Core, marrow.Data, marrow.WorldRead, marrow.WorldWrite } {
+    let .Some(e) = marrow.WorldRead.entity_interact_event() else { return false }
+    if e.target_type_hash != std.hash.xxh64(DUCK, 0) || e.kind != marrow.ENTITY_INTERACT_EV_INTERACT_ON { return false }
+    let .Some(lease) = move marrow.state_claim<State>(|| State.new()) else { return false }
+    let ours: bool = lease.value.server.clicked(e)
+    marrow.state_release<State>(move lease)
+    if ours { marrow.Core.cancel_event() }
+    ours
+}
+
+/// Something happened to an entity of Marrow. All mods get this, so it need not be a duck.
+pub fn on_entity_event() -> bool needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite } {
+    let e: marrow.EventContext = marrow.Core.event_context()
+    let kind: u32 = marrow.entity_event_kind(e)
+    if kind == marrow.ENTITY_EVENT_HURT { return false }
+    let id: ai.EntityId = marrow.entity_event_entity(e)
+    let .Some(lease) = move marrow.state_claim<State>(|| State.new()) else { return false }
+    if kind == marrow.ENTITY_EVENT_DEATH { lease.value.server.died(id, e.player_id) }
+    else if kind == marrow.ENTITY_EVENT_REMOVED { lease.value.server.gone(id) }
+    else if kind == marrow.ENTITY_EVENT_LOADED { lease.value.server.meet(id) }
+    marrow.state_release<State>(move lease)
+    false
+}
+
+pub fn on_entity_track(ev: marrow.EntityTrackEvent) needs { marrow.Core, marrow.Net, marrow.WorldRead, marrow.WorldWrite } {
+    if !ev.started || ev.entity_type_hash != std.hash.xxh64(DUCK, 0) { return }
+    let .Some(lease) = move marrow.state_claim<State>(|| State.new()) else { return }
+    lease.value.server.show(ev.entity, ev.watcher_player_id)
+    marrow.state_release<State>(move lease)
+}
+
+pub fn on_living_damaged(ev: marrow.LivingDamagedEvent) needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite } {
+    let .Some(lease) = move marrow.state_claim<State>(|| State.new()) else { return }
+    lease.value.server.pain(ev)
+    marrow.state_release<State>(move lease)
+}
+
+pub fn on_block_event() needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite } {
+    let .Some(e) = marrow.WorldWrite.block_event() else { return }
+    if e.block_hash != std.hash.xxh64(WEED_ID, 0) { return }
+    if e.kind == marrow.BEV_BONEMEAL_APPLY { return fertilize(e) }
+    if e.kind != marrow.BEV_NEIGHBOR_CHANGED { return }
+    let .Some(lease) = move marrow.state_claim<State>(|| State.new()) else { return }
+    let at: Place = Place { dim: e.dim, x: e.x, y: e.y, z: e.z }
+    if !lease.value.server.loose.contains(at) { lease.value.server.loose.push(at) }
+    marrow.state_release<State>(move lease)
+}
+
+pub fn on_feature_place(ev: marrow.FeaturePlaceEvent) needs { marrow.WorldRead, marrow.WorldWrite } { if ev.feature_hash == std.hash.xxh64(WEED_ID, 0) { grow_wild(ev) } }

@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# The Marrow version of Duckies.
+#   marrow/mod test            its logic tests, takes seconds and needs no Minecraft
+#   marrow/mod install [DIR]   build and put it in the PrismLauncher instance "Duckies Marrow", which is made if it is not there.
+#                              DIR is the folder of PrismLauncher. Restart the game to load it
+#   marrow/mod pack            write the files for a release to .output/
+# Marrow only reads one folder, so the code here and the files in shared/ are first put together in marrow/build/duckies.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")"
+MC=26.4.1
+: "${MARROW_HOME:=$HOME/.local/share/marrow}"
+: "${MARROW_RT:=$MARROW_HOME/runtimes/0.3.16}"
+: "${BLOOD_HOME:=$MARROW_HOME/blood/0.0.24}"
+export MARROW_SDK="${MARROW_SDK:-$MARROW_RT/sdk}" PATH="$MARROW_RT/bin:$BLOOD_HOME/bin:$PATH"
+for f in "$MARROW_RT/bin/marrow" "$BLOOD_HOME/bin/blood"; do
+  [ -x "$f" ] || { echo "There is no $f. Download it from github.com/MarrowMC/marrow or github.com/anomalyco/blood, or set MARROW_RT and BLOOD_HOME."; exit 1; }
+done
+stage() {
+  # A file in both would silently hide the shared one.
+  local double; double="$(comm -12 <(cd ../shared && find . -type f | sort) <(find ./assets ./data -type f | sort))"
+  [ -z "$double" ] || { echo "both in shared/ and in marrow/:"; echo "$double"; exit 1; }
+  rm -rf build/duckies; mkdir -p build/duckies
+  cp -r ./*.blood assets data ../LICENSE ../README.md build/duckies/
+  cp -r ../shared/. build/duckies/
+}
+case "${1:-}" in
+test) stage; marrow test build/duckies ;;
+install)
+  stage; marrow fuse --compile build/duckies -o build/duckies.clot --mc "$MC"
+  marrow install --prism "$MC" --create --name "Duckies Marrow" --prism-dir "$(realpath "${2:-${PRISM_ROOT:-$HOME/.local/share/PrismLauncher}}")" --pack build/duckies.clot \
+    --dll "$MARROW_RT/lib/libmarrow.so" --agent-jar "$MARROW_RT/lib/marrow-agent-core.jar" --bridge-jar "$MARROW_RT/lib/marrow-bridge-core.jar" ;;
+pack) stage; mkdir -p ../.output; marrow pack build/duckies -o ../.output ;;
+*) sed -n '2,7s/^# \{0,1\}//p' mod; exit 2 ;;
+esac

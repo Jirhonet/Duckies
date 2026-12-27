@@ -1,0 +1,24 @@
+{
+  "parent": "duckies:what_the_duck",
+  "display": {
+    "icon": {
+      "id": "duckies:duckweed"
+    },
+    "title": {
+      "translate": "advancements.duckies.i_love_you.title"
+    },
+    "description": {
+      "translate": "advancements.duckies.i_love_you.description"
+    }
+  },
+  "criteria": {
+    "tamed_duck": {
+      "trigger": "minecraft:impossible"
+    }
+  },
+  "requirements": [
+    [
+      "tamed_duck"
+    ]
+  ]
+}

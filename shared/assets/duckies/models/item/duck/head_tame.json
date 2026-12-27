@@ -1,0 +1,37 @@
+{
+	"format_version": "26.3",
+	"credit": "Made with Blockbench",
+	"texture_size": [32, 32],
+	"textures": {
+		"duck": "duckies:item/duck",
+		"duck_color": "duckies:item/duck_color"
+	},
+	"elements": [
+		{
+			"name": "beak",
+			"from": [6, 8, 3.5],
+			"to": [10, 9, 5.5],
+			"faces": {
+				"north": {"uv": [9, 1, 11, 1.5], "texture": "#duck"},
+				"east": {"uv": [8, 1, 9, 1.5], "texture": "#duck"},
+				"south": {"uv": [12, 1, 14, 1.5], "texture": "#duck"},
+				"west": {"uv": [11, 1, 12, 1.5], "texture": "#duck"},
+				"up": {"uv": [11, 1, 9, 0], "texture": "#duck"},
+				"down": {"uv": [13, 0, 11, 1], "texture": "#duck"}
+			}
+		},
+		{
+			"name": "head",
+			"from": [6, 8, 5.5],
+			"to": [10, 12, 9.5],
+			"faces": {
+				"north": {"uv": [2, 2, 4, 4], "texture": "#duck_color", "tintindex": 0},
+				"east": {"uv": [0, 2, 2, 4], "texture": "#duck_color", "tintindex": 0},
+				"south": {"uv": [6, 2, 8, 4], "texture": "#duck_color", "tintindex": 0},
+				"west": {"uv": [4, 2, 6, 4], "texture": "#duck_color", "tintindex": 0},
+				"up": {"uv": [4, 2, 2, 0], "texture": "#duck_color", "tintindex": 0},
+				"down": {"uv": [6, 0, 4, 2], "texture": "#duck_color", "tintindex": 0}
+			}
+		}
+	]
+}

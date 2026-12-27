@@ -1,0 +1,136 @@
+namespace duckies
+
+// Duckweed, the duck, its spawn egg and its sounds. Models, loot, tags, advancements and where they grow and spawn in the
+// world are the JSON files in assets/ and data/.
+
+pub const MOD_ID: str = "duckies"
+pub const MOST_WEED: u8 = 4
+
+priv fn item(flags: u32) -> content.ItemDef {
+    content.ItemDef {
+        id_hash: 0
+        name_off: 0
+        name_len: 0
+        max_stack: 64
+        durability: 0
+        rarity: content.RARITY_COMMON
+        category: content.ITEM_BLOCK_ITEM
+        attack_dmg: 0.0f32
+        attack_speed: 0.0f32
+        mining_speed: 0.0f32
+        harvest_tier: 0
+        enchantability: 0
+        armor_slot: content.ARMOR_NONE
+        armor_pts: 0.0f32
+        toughness: 0.0f32
+        knockback_res: 0.0f32
+        energy_cap: 0
+        nutrition: 0
+        saturation: 0.0f32
+        flags
+        block_id: 0
+        model_id: 0
+        tab_id: 0
+    }
+}
+
+/// The corners x1, z1, x2, z2 in pixels of patch 1 to 4 of duckweed that faces this way. Facing north, the first patch is
+/// in the north west and the others follow counterclockwise. The model turns with the block, so the patches do too.
+pub fn patch(nth: u8, facing: u8) -> (i16, i16, i16, i16) {
+    let (x, z): (i16, i16) = if nth == 1 { (0i16, 0i16) } else if nth == 2 { (0i16, 8i16) } else if nth == 3 { (8i16, 8i16) } else { (8i16, 0i16) }
+    if facing == EAST { return (8i16 - z, x, 16i16 - z, x + 8i16) }
+    if facing == SOUTH { return (8i16 - x, 8i16 - z, 16i16 - x, 16i16 - z) }
+    if facing == WEST { return (z, 8i16 - x, z + 8i16, 16i16 - x) }
+    (x, z, x + 8i16, z + 8i16)
+}
+
+/// Marrow calls this while building the pack.
+pub fn register_content(mut b: content.ContentPackBuilder) {
+    b.add_state_prop(MOD_ID, "flower_amount", "", content.StatePropSpec {
+        id_hash: 0
+        name_off: 0
+        name_len: 0
+        values_off: 0
+        values_len: 0
+        kind: content.PROP_INT
+        bit_width: 2
+        value_count: MOST_WEED.to_u16()
+        min_val: 1
+        default_val: 0
+    })
+    b.add_block(MOD_ID, "duckweed", content.BlockDef {
+        id_hash: 0
+        name_off: 0
+        name_len: 0
+        hardness: 0.0f32
+        blast_res: 0.0f32
+        light_level: 0
+        min_tool_tier: 0
+        tool_kind_mask: 0
+        render_layer: content.RENDER_CUTOUT
+        flags: content.BLK_TICKLESS | content.BLK_SUB_BOX_SHAPE | content.BLK_NO_COLLISION | content.BLK_NO_SUFFOCATE | content.BLK_NO_REDSTONE_CONDUCT
+        state_bits: content.STATE_FACING
+        model_id: 0
+        loot_table_id: 0
+        map_color: 0x007C00FF
+    })
+    let _: bool = b.set_block_state_props(MOD_ID, "duckweed", [std.hash.xxh64("duckies:flower_amount", 0)])
+    let _: bool = b.set_block_sound(MOD_ID, "duckweed", .Grass)
+    b.set_block_tint(MOD_ID, "duckweed", content.BLOCK_TINT_FOLIAGE, 0)
+    let extras: content.BlockExtras = content.block_extras_default()
+    extras.flags = content.MBLX_BONEMEALABLE | content.MBLX_NEIGHBOR_EVENT | content.MBLX_EMPTY_OCCLUSION | content.MBLX_PROPAGATES_SKYLIGHT
+    extras.push_reaction = content.PUSH_POPPED
+    let _: bool = b.set_block_extras(MOD_ID, "duckweed", extras)
+    // The state key has the facing in its lowest 3 bits, and above that how many patches there are.
+    for facing in [NORTH, SOUTH, WEST, EAST] {
+        for amount in 1u8..=MOST_WEED {
+            let boxes: Vec<content.QuarterBox> = []
+            for nth in 1u8..=amount {
+                let (x1, z1, x2, z2) = patch(nth, facing)
+                boxes.push(content.QuarterBox.new(x1 * 4i16, 0i16, z1 * 4i16, x2 * 4i16, 4i16, z2 * 4i16))
+            }
+            let _: bool = b.set_block_shape_msh2(MOD_ID, "duckweed", facing.to_u16() | (amount - 1).to_u16() << 3, boxes.view_of())
+        }
+    }
+    // Our own code decides where it goes, see `Server.plant`. These flags keep the client from guessing something else.
+    b.add_item(MOD_ID, "duckweed", item(content.ITEM_USE_ON_HOOK | content.ITEM_CONSUME_USE_ON_CLIENT | content.ITEM_CONSUME_USE_CLIENT))
+    let _: bool = b.add_item_tab_placement(MOD_ID, "duckweed", "minecraft", "natural_blocks", "minecraft:lily_pad")
+
+    b.add_entity(MOD_ID, "duck", content.EntityDef {
+        id_hash: 0
+        name_off: 0
+        name_len: 0
+        width: 0.4f32
+        height: 0.4f32
+        eye_height: 0.368f32
+        max_hp: 4.0f32
+        move_speed: 0.25f32
+        attack_dmg: 10.0f32
+        armor: 0.0f32
+        tracking_range: 5
+        update_interval: 3
+        spawn_group: content.SPAWN_CREATURE
+        flags: content.ENT_PUSHABLE | content.ENT_SUMMONABLE | content.ENT_SAVEABLE | content.ENT_PERSISTENT | content.ENT_SILENT_DEFAULT_SOUNDS | content.ENT_MOB_RENDERER | content.ENT_FLOAT
+        model_id: 0
+    })
+    b.set_spawn_placement(MOD_ID, "duck", content.SPAWN_PLACE_ON_GROUND, content.SPAWN_HM_MOTION_BLOCKING_NO_LEAVES, content.SPAWN_PRED_ANIMAL)
+    let egg: content.ItemDef = item(0)
+    egg.category = content.ITEM_PLAIN
+    b.add_item(MOD_ID, "duck_spawn_egg", egg)
+    b.set_item_spawn_egg(MOD_ID, "duck_spawn_egg", "duckies:duck")
+    let _: bool = b.add_item_tab_placement(MOD_ID, "duck_spawn_egg", "minecraft", "spawn_eggs", "minecraft:drowned_spawn_egg")
+
+    for name in ["ambient", "attack", "hurt", "death"] {
+        b.add_sound(MOD_ID, "entity.duck.${name}", "subtitles.duckies.duck.${name}", content.SoundDef {
+            id_hash: 0
+            name_off: 0
+            name_len: 0
+            subtitle_off: 0
+            subtitle_len: 0
+            volume: 1.0f32
+            pitch: 1.0f32
+            range: 16.0f32
+            flags: 0
+        })
+    }
+}

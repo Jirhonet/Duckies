@@ -1,0 +1,29 @@
+{
+  "parent": "duckies:peace_was_never_an_option",
+  "display": {
+    "icon": {
+      "id": "minecraft:potion",
+      "components": {
+        "minecraft:potion_contents": {
+          "potion": "minecraft:swiftness"
+        }
+      }
+    },
+    "title": {
+      "translate": "advancements.duckies.lemonade_stand.title"
+    },
+    "description": {
+      "translate": "advancements.duckies.lemonade_stand.description"
+    }
+  },
+  "criteria": {
+    "fed_potion": {
+      "trigger": "minecraft:impossible"
+    }
+  },
+  "requirements": [
+    [
+      "fed_potion"
+    ]
+  ]
+}

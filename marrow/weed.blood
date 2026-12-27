@@ -1,0 +1,177 @@
+namespace duckies
+
+// Duckweed: where it can be placed, how it grows and breaks, and how it gets into new parts of the world.
+
+@derive(Copy, Eq)
+pub struct Place { pub dim: i32, pub x: i32, pub y: i32, pub z: i32 }
+
+priv fn Place.up(p: Place) -> Place { Place { dim: p.dim, x: p.x, y: p.y + 1, z: p.z } }
+priv fn Place.down(p: Place) -> Place { Place { dim: p.dim, x: p.x, y: p.y - 1, z: p.z } }
+priv fn Place.facts(p: Place) -> u32 needs { marrow.WorldRead } { facts(p.dim, p.x, p.y, p.z) }
+
+/// How many patches of duckweed are here, 0 for another block.
+priv fn amount_at(p: Place) -> u8 needs { marrow.WorldRead } {
+    let state: u32 = marrow.WorldRead.get_block(p.dim, p.x, p.y, p.z)
+    let out: [u8; 8] = [0u8; 8]
+    // Pink petals and other flowers have this property too.
+    if marrow.WorldRead.block_state_prop(state, "flower_amount", mut out) != 1 || !is_weed(state) { return 0 }
+    out[0] - 48
+}
+
+priv fn is_weed(state: u32) -> bool needs { marrow.WorldRead } {
+    let name: [u8; 128] = [0u8; 128]
+    let n: i64 = marrow.WorldRead.block_state_name(state, mut name)
+    if n < WEED_ID.len().to_i64() { return false }
+    let text: str = std.text.from_utf8_slice(name[0..WEED_ID.len()]) ?? ""
+    text == WEED_ID
+}
+
+priv fn weed_state(amount: u8, facing: u8) -> Option<u32> needs { marrow.WorldRead } { marrow.WorldRead.block_state_id("${WEED_ID}[facing=${facing_name(facing)},flower_amount=${amount}]") }
+
+/// Duckweed floats on still water, and lies on anything with a whole top. Never in water.
+priv fn can_lie(p: Place) -> bool needs { marrow.WorldRead } {
+    if p.facts() & (marrow.BLOCK_FLUID_WATER | marrow.BLOCK_FLUID_LAVA | marrow.BLOCK_FLUID_ANY) != 0 { return false }
+    let below: u32 = p.down().facts()
+    below & marrow.BLOCK_STURDY_UP != 0 || below & marrow.BLOCK_FLUID_WATER != 0 && below & marrow.BLOCK_FLUID_SOURCE != 0
+}
+
+/// Runs when a player uses duckweed on a block, or on nothing. Then there may still be water in front of them.
+pub fn plant(e: marrow.EventContext) needs { marrow.WorldRead, marrow.WorldWrite } {
+    let sneaks: bool = e.flags & 1 != 0
+    let to: Place = Place { dim: e.dim, x: e.x, y: e.y, z: e.z }
+    if e.block_hash == 0 {
+        let .Some(water) = water_ahead(e.player_id, e.dim) else { return }
+        to = water
+    } else if !(e.block_hash == std.hash.xxh64(WEED_ID, 0) && !sneaks && amount_at(to) < MOST_WEED) && to.facts() & marrow.BLOCK_REPLACEABLE == 0 {
+        let side: [(i32, i32, i32); 6] = [(0, -1, 0), (0, 1, 0), (0, 0, -1), (0, 0, 1), (-1, 0, 0), (1, 0, 0)]
+        let (x, y, z) = side[std.num.min(e.face, 5u8).to_u64()]
+        to = Place { dim: e.dim, x: e.x + x, y: e.y + y, z: e.z + z }
+    }
+    if to.facts() & marrow.BLOCK_FLUID_WATER != 0 {
+        while to.facts() & marrow.BLOCK_FLUID_WATER != 0 { to = to.up() }
+    }
+    let there: u8 = amount_at(to)
+    let state: u32 = marrow.WorldRead.get_block(to.dim, to.x, to.y, to.z)
+    if there > 0 {
+        if there >= MOST_WEED || sneaks { return }
+        state = marrow.WorldRead.block_state_with(state, "flower_amount", "${there + 1}") ?? state
+    } else {
+        if to.facts() & (marrow.BLOCK_AIR | marrow.BLOCK_REPLACEABLE) == 0 || !can_lie(to) { return }
+        let yaw: f32 = if marrow.WorldRead.player_pose(e.player_id) is .Some((_, y, _)) { y } else { 0.0f32 }
+        state = weed_state(1, facing_player(yaw)) ?? state
+    }
+    if !marrow.WorldWrite.place_block_as(e.player_id, to.dim, to.x, to.y, to.z, state, e.item_hash) { return }
+    marrow.WorldWrite.play_sound(std.hash.xxh64("minecraft:block.grass.place", 0), 0, to.dim, marrow.Vec3d { x: to.x.to_f64() + 0.5f64, y: to.y.to_f64(), z: to.z.to_f64() + 0.5f64 }, 1.0f32, if there > 0 { 1.0f32 } else { 0.8f32 }, 0)
+    take_one(e.player_id, e.hand)
+}
+
+/// The water that a player points at.
+priv fn water_ahead(player: u32, dim: i32) -> Option<Place> needs { marrow.WorldRead } {
+    let .Some((p, yaw, pitch)) = marrow.WorldRead.player_pose(player) else { return .None }
+    let (y, a): (f64, f64) = (yaw.to_f64() * PI / 180.0f64, pitch.to_f64() * PI / 180.0f64)
+    let eye: marrow.Vec3d = marrow.Vec3d { x: p.x, y: p.y + (marrow.WorldRead.player_eye_height(player) ?? 1.62f32).to_f64(), z: p.z }
+    let dir: marrow.Vec3d = marrow.Vec3d { x: 0.0f64 - std.f64.sin(y) * std.f64.cos(a), y: 0.0f64 - std.f64.sin(a), z: std.f64.cos(y) * std.f64.cos(a) }
+    let reach: f64 = marrow.WorldRead.entity_attr_value(marrow.player_entity(player), std.hash.xxh64("minecraft:block_interaction_range", 0)) ?? 4.5f64
+    let .Some(h) = marrow.WorldRead.raycast_shapes(dim, eye, dir, reach.to_f32(), marrow.RAYCAST_OUTLINE | marrow.RAYCAST_HIT_FLUIDS | marrow.RAYCAST_FLUID_SOURCE_ONLY) else { return .None }
+    let at: Place = Place { dim, x: h.x, y: h.y, z: h.z }
+    if at.facts() & marrow.BLOCK_FLUID_WATER != 0 { .Some(at) } else { .None }
+}
+
+/// Bone meal makes it grow, and gives an item when it is full.
+pub fn fertilize(e: marrow.BlockHookEvent) needs { marrow.WorldRead, marrow.WorldWrite } {
+    let at: Place = Place { dim: e.dim, x: e.x, y: e.y, z: e.z }
+    let n: u8 = amount_at(at)
+    if n == 0 { return }
+    if n < MOST_WEED {
+        if marrow.WorldRead.block_state_with(marrow.WorldRead.get_block(at.dim, at.x, at.y, at.z), "flower_amount", "${n + 1}") is .Some(state) { marrow.WorldWrite.set_block(at.dim, at.x, at.y, at.z, state) }
+        return
+    }
+    let one: marrow.StackHandle = marrow.stack_handle_empty()
+    one.key = resource.key_from_bits(std.hash.xxh64(WEED_ID, 0))
+    one.amount = 1
+    let _: bool = marrow.WorldWrite.drop_item_ex(at.dim, marrow.Vec3d { x: at.x.to_f64() + 0.5f64, y: at.y.to_f64() + 0.25f64, z: at.z.to_f64() + 0.5f64 }, marrow.Vec3d { x: 0.0f64, y: 0.2f64, z: 0.0f64 }, one, 10)
+}
+
+/// Looks at duckweed next to which something changed. That is a tick later, because only then Marrow shows what is there now.
+pub fn Server.check_weed(mut s: Server) needs { marrow.WorldRead, marrow.WorldWrite } {
+    let list: Vec<Place> = std.mem.take(mut s.loose)
+    for at in list {
+        if amount_at(at) == 0 || can_lie(at) { continue }
+        let state: u32 = marrow.WorldRead.get_block(at.dim, at.x, at.y, at.z)
+        let _: bool = marrow.WorldWrite.level_event(at.dim, 2001, at.x, at.y, at.z, state)
+        let _: bool = marrow.WorldWrite.drop_block_loot(at.dim, at.x, at.y, at.z, state, 0, marrow.TOOL_SLOT_NONE, 0, 0, 0)
+        marrow.WorldWrite.set_block(at.dim, at.x, at.y, at.z, 0)
+    }
+}
+
+// ---------------------------------------------------------------- new parts of the world
+
+/// How far away from the shore it grows in a river, and how far the patches spread.
+priv const SHORE_FAR: i32 = 8
+priv const RIVER_WIDE: i32 = 5
+priv const SHORE_GRID: i32 = 27
+
+/// A place on the water in this column, at most 4 blocks higher or lower. Also where there is duckweed with room for more.
+priv fn surface(p: Place) -> Option<Place> needs { marrow.WorldRead } {
+    for dy in -4i32..=4 {
+        let at: Place = Place { dim: p.dim, x: p.x, y: p.y + dy, z: p.z }
+        let here: u32 = at.facts()
+        if here & marrow.BLOCK_AIR != 0 && at.down().facts() & marrow.BLOCK_FLUID_WATER != 0 { return .Some(at) }
+        let n: u8 = amount_at(at)
+        if n > 0 && n < MOST_WEED { return .Some(at) }
+    }
+    .None
+}
+
+priv fn grow(at: Place, mut luck: Luck) needs { marrow.WorldRead, marrow.WorldWrite } {
+    if weed_state(1 + luck.to(4).to_u8(), 2 + luck.to(4).to_u8()) is .Some(state) { marrow.WorldWrite.set_block(at.dim, at.x, at.y, at.z, state) }
+}
+
+/// The columns around a place on a river of which is known whether they are shore: 0 is not looked at yet, 1 shore, 2 water.
+priv struct Shore { pub mid: Place, pub seen: Vec<u8> }
+
+priv fn Shore.solid(mut s: Shore, x: i32, z: i32) -> bool needs { marrow.WorldRead } {
+    let k: u64 = ((x - s.mid.x + SHORE_GRID / 2) + (z - s.mid.z + SHORE_GRID / 2) * SHORE_GRID).to_u64()
+    if s.seen[k] == 0 {
+        s.seen[k] = 2
+        for dy in 0i32..=4 {
+            let f: u32 = facts(s.mid.dim, x, s.mid.y - 1 + dy, z)
+            if f & marrow.BLOCK_AIR != 0 { continue }
+            if f & marrow.BLOCK_FLUID_WATER != 0 { break }
+            if f & marrow.BLOCK_SOLID_RENDER != 0 {
+                s.seen[k] = 1
+                break
+            }
+        }
+    }
+    s.seen[k] == 1
+}
+
+/// Looks around in growing squares, because there is mostly a shore nearby.
+priv fn Shore.near(mut s: Shore, p: Place) -> bool needs { marrow.WorldRead } {
+    for r in 1i32..=SHORE_FAR {
+        for k in (0 - r)..=r { if s.solid(p.x + k, p.z - r) || s.solid(p.x + k, p.z + r) || s.solid(p.x - r, p.z + k) || s.solid(p.x + r, p.z + k) { return true } }
+    }
+    false
+}
+
+/// Minecraft makes a new part of the world, and this is a place for duckweed. `variant` is 0 in rivers and 1 in swamps, see
+/// `data/duckies/worldgen/feature/`. The biome cannot be asked for here: the chunk does not count as loaded yet.
+pub fn grow_wild(ev: marrow.FeaturePlaceEvent) needs { marrow.WorldRead, marrow.WorldWrite } {
+    let luck: Luck = Luck.new(ev.seed)
+    let from: Place = Place { dim: ev.dim, x: ev.origin_x, y: ev.origin_y, z: ev.origin_z }
+    if ev.variant == 1 {
+        for _n in 0u64..10 {
+            let p: Place = Place { dim: from.dim, x: from.x + luck.to(15) - 7, y: from.y + luck.to(7) - 3, z: from.z + luck.to(15) - 7 }
+            if surface(p) is .Some(at) { grow(at, mut luck) }
+        }
+        return
+    }
+    let .Some(mid) = surface(from) else { return }
+    let shore: Shore = Shore { mid, seen: Vec.filled<u8>((SHORE_GRID * SHORE_GRID).to_u64(), 0) }
+    if !shore.near(mid) { return }
+    for _n in 0i32..8 + luck.to(9) {
+        let p: Place = Place { dim: mid.dim, x: mid.x + luck.to(RIVER_WIDE * 2 + 1) - RIVER_WIDE, y: mid.y, z: mid.z + luck.to(RIVER_WIDE * 2 + 1) - RIVER_WIDE }
+        if surface(p) is .Some(at) && shore.near(at) { grow(at, mut luck) }
+    }
+}

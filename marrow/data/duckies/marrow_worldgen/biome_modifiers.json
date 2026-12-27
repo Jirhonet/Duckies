@@ -1,0 +1,40 @@
+{
+  "add_features": [
+    {
+      "biomes": [
+        "minecraft:river"
+      ],
+      "features": [
+        "duckies:duckweed_river"
+      ],
+      "step": "vegetal_decoration"
+    },
+    {
+      "biomes": [
+        "minecraft:swamp",
+        "minecraft:mangrove_swamp"
+      ],
+      "features": [
+        "duckies:duckweed_swamp"
+      ],
+      "step": "vegetal_decoration"
+    }
+  ],
+  "add_spawns": [
+    {
+      "type": "marrow:add_spawns",
+      "biomes": [
+        "minecraft:river"
+      ],
+      "category": "creature",
+      "spawners": [
+        {
+          "type": "duckies:duck",
+          "weight": 20,
+          "min_count": 2,
+          "max_count": 7
+        }
+      ]
+    }
+  ]
+}

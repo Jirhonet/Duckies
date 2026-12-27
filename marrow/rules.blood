@@ -1,0 +1,229 @@
+namespace duckies
+
+// Everything about ducks and duckweed that can be decided without a game. See tests.blood.
+
+pub const NORTH: u8 = 2
+pub const SOUTH: u8 = 3
+pub const WEST: u8 = 4
+pub const EAST: u8 = 5
+
+/// How much older a baby has to get, in ticks, and how long grown ducks wait before they can breed again.
+pub const BABY_AGE: i32 = -24000
+pub const BREED_WAIT: i32 = 6000
+pub const LOVE_TICKS: i32 = 600
+/// A held snack or drink is finished after this many ticks.
+pub const EAT_AFTER: i32 = 100
+/// The number of the dye red, the color of a duck that was never dyed.
+pub const RED: u8 = 14
+
+pub const COLORS: [str; 16] = ["white", "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray", "light_gray", "cyan", "purple", "blue", "brown", "green", "red", "black"]
+/// What Minecraft paints with these dyes.
+pub const PAINT: [u32; 16] = [0xF9FFFE, 0xF9801D, 0xC74EBD, 0x3AB3DA, 0xFED83D, 0x80C71F, 0xF38BAA, 0x474F52, 0x9D9D97, 0x169C9C, 0x8932B8, 0x3C44AA, 0x835432, 0x5E7C16, 0xB02E26, 0x1D1D21]
+
+/// Two dyes that make a third one on a crafting table.
+priv const MIXES: [(u8, u8, u8); 9] = [(14, 4, 1), (11, 0, 3), (13, 0, 5), (14, 0, 6), (15, 0, 7), (7, 0, 8), (11, 13, 9), (11, 14, 10), (10, 6, 2)]
+
+/// The color that these two dyes make together, if they make one.
+pub fn mixed(a: u8, b: u8) -> Option<u8> {
+    for (x, y, out) in MIXES { if x == a && y == b || x == b && y == a { return .Some(out) } }
+    .None
+}
+
+/// The color of a baby: its parents mixed, or else that of one of them.
+pub fn baby_color(a: u8, b: u8, coin: bool) -> u8 { mixed(a, b) ?? (if coin { a } else { b }) }
+
+// ---------------------------------------------------------------- items
+
+/// What an item is to a duck. The higher, the more it wants to have it.
+pub const NOTHING: u8 = 0
+pub const THING: u8 = 1
+pub const SNACK: u8 = 2
+pub const WEED: u8 = 3
+
+/// Whether a duck that holds `held` swaps it for `found`.
+pub fn wants(found: u8, held: u8) -> bool { found > held }
+
+/// Whether a duck eats or drinks this, instead of only carrying it.
+pub fn consumable(what: u8) -> bool { what >= SNACK }
+
+// ---------------------------------------------------------------- growing up
+
+/// The age of a baby after a snack: a tenth of what it still had to wait is gone.
+pub fn fed_age(age: i32) -> i32 { std.num.min(0, age + (0 - age) / 20 / 10 * 20) }
+
+/// One tick older. Babies count up to 0, and so does the wait after breeding count down to it.
+pub fn older(age: i32) -> i32 { if age < 0 { age + 1 } else if age > 0 { age - 1 } else { 0 } }
+
+// ---------------------------------------------------------------- swimming
+
+/// How high still water is in its block.
+pub const SURFACE: f64 = 8.0f64 / 9.0f64
+
+/// Minecraft makes who swims against a bank go up faster than this.
+pub const HOP: f64 = 0.2f64
+
+/// How fast a duck that is this deep in the water should go up. Minecraft lets a small animal jump out of the water all the time,
+/// with a splash each time it falls back. So this slows it down on its way up, until only its feet are in the water. What we know of it
+/// is a tick old, so it has to start early. Anything faster than swimming is a hop onto the bank, and stays.
+pub fn bob(deep: f64, up: f64, baby: bool) -> f64 {
+    if up > HOP { return up }
+    std.f64.min(up, (deep - (if baby { 0.15f64 } else { 0.3f64 })) * 0.25f64 - 0.03f64)
+}
+
+// ---------------------------------------------------------------- directions
+
+pub const PI: f64 = 3.141592653589793f64
+
+pub fn degrees(a: f64) -> f32 { (a * 180.0f64 / PI).to_f32() }
+
+/// The yaw in degrees of somebody who looks along (x, z).
+pub fn yaw_to(x: f64, z: f64) -> f32 { (std.f64.atan2(z, x) * 180.0f64 / PI - 90.0f64).to_f32() }
+
+/// The same angle in degrees, between -180 and 180.
+pub fn wrapped(a: f32) -> f32 {
+    let r: f32 = a
+    while r >= 180.0f32 { r -= 360.0f32 }
+    while r < -180.0f32 { r += 360.0f32 }
+    r
+}
+
+/// From `now` to `goal` around the shortest side, but no further than `most`.
+pub fn toward(now: f32, goal: f32, most: f32) -> f32 { now + std.num.max(0.0f32 - most, std.num.min(most, wrapped(goal - now))) }
+
+/// Which of the four directions a player with this yaw looks to, as the side that something they place turns to them.
+pub fn facing_player(yaw: f32) -> u8 {
+    let w: f32 = wrapped(yaw)
+    if w >= -45.0f32 && w < 45.0f32 { NORTH } else if w >= 45.0f32 && w < 135.0f32 { EAST } else if w >= -135.0f32 && w < -45.0f32 { WEST } else { SOUTH }
+}
+
+pub fn facing_name(facing: u8) -> str { if facing == SOUTH { "south" } else if facing == WEST { "west" } else if facing == EAST { "east" } else { "north" } }
+
+/// The rotation of a head: first upside down, because models of items are drawn that way up on an entity, then `pitch`, then
+/// `yaw`. Given as the angles around x, y and z in degrees that Marrow turns an attachment with, z first.
+pub fn head_turn(yaw: f32, pitch: f32) -> (f32, f32, f32) {
+    let (y, p): (f64, f64) = (yaw.to_f64() * PI / 180.0f64, pitch.to_f64() * PI / 180.0f64)
+    let (sy, cy, sp, cp) = (std.f64.sin(y), std.f64.cos(y), std.f64.sin(p), std.f64.cos(p))
+    let side: f64 = sy * cp
+    (degrees(std.f64.atan2(sp, cy * cp)), degrees(std.f64.atan2(side, std.f64.sqrt(std.f64.max(0.0f64, 1.0f64 - side * side)))), degrees(std.f64.atan2(sy * sp, 0.0f64 - cy)))
+}
+
+/// Where a point ends up that is `down` below and `back` behind the neck of a head that turned like this.
+pub fn on_head(yaw: f32, pitch: f32, down: f64, back: f64) -> (f64, f64, f64) {
+    let (y, p): (f64, f64) = (yaw.to_f64() * PI / 180.0f64, pitch.to_f64() * PI / 180.0f64)
+    let far: f64 = down * std.f64.sin(p) + back * std.f64.cos(p)
+    (std.f64.sin(y) * far, down * std.f64.cos(p) - back * std.f64.sin(p), std.f64.cos(y) * far)
+}
+
+// ---------------------------------------------------------------- luck
+
+/// A small random generator. Ducks only need it to look alive.
+pub struct Luck { pub seed: u64 }
+
+pub fn Luck.new(seed: u64) -> Luck { Luck { seed: seed ^ 0x9E3779B97F4A7C15 | 1 } }
+
+pub fn Luck.next(mut l: Luck) -> u64 {
+    l.seed ^= l.seed << 13
+    l.seed ^= l.seed >> 7
+    l.seed ^= l.seed << 17
+    l.seed >> 11
+}
+
+/// 0 up to, but not including `below`.
+pub fn Luck.to(mut l: Luck, below: i32) -> i32 { (l.next() % below.to_u64()).to_i32() }
+
+/// From 0.0 to 1.0.
+pub fn Luck.part(mut l: Luck) -> f64 { (l.next() % 1_000_000).to_f64() / 1_000_000.0f64 }
+
+pub fn Luck.one_in(mut l: Luck, n: i32) -> bool { l.to(n) == 0 }
+
+// ---------------------------------------------------------------- saving
+
+/// What is saved with a duck in the world.
+@derive(Copy, Eq)
+pub struct Nature {
+    pub color: u8
+    pub tame: bool
+    pub sits: bool
+    pub age: i32
+    /// Ticks that it stays angry, and at which player or mob.
+    pub anger: i32
+    pub foe: (u64, u64)
+    pub owner: (u64, u64)
+}
+
+pub fn Nature.new() -> Nature { Nature { color: RED, tame: false, sits: false, age: 0, anger: 0, foe: (0, 0), owner: (0, 0) } }
+
+pub const SAVED_BYTES: u64 = 44
+
+pub fn Nature.bytes(s: Nature) -> std.bytes.Bytes {
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    // The version of these bytes comes first.
+    b.push_byte(1)
+    b.push_byte(s.color)
+    b.push_byte((if s.tame { 1u8 } else { 0u8 }) | (if s.sits { 2u8 } else { 0u8 }))
+    b.push_byte(0)
+    b.push_u32_le(s.age.cast_unsigned())
+    b.push_u32_le(s.anger.cast_unsigned())
+    for v in [s.foe.0, s.foe.1, s.owner.0, s.owner.1] { b.push_u64_le(v) }
+    b
+}
+
+/// The same bytes, as Minecraft writes them in text.
+pub fn Nature.snbt(s: Nature) -> str {
+    let out: str = "[B;"
+    for b in s.bytes().view_of() { out.push("${if b < 128 { b.to_i32() } else { b.to_i32() - 256 }}b,") }
+    "${out[0..out.len() - 1]}]"
+}
+
+priv fn load_u64(raw: [u8], at: u64) -> u64 { std.bytes.load_u32_le(raw, at).to_u64() | std.bytes.load_u32_le(raw, at + 4).to_u64() << 32 }
+
+pub fn Nature.read(raw: [u8]) -> Nature {
+    let s: Nature = Nature.new()
+    if raw.len() < SAVED_BYTES || raw[0] != 1 { return s }
+    s.color = raw[1] & 15
+    s.tame = raw[2] & 1 != 0
+    s.sits = raw[2] & 2 != 0
+    s.age = std.bytes.load_u32_le(raw, 4).cast_signed()
+    s.anger = std.bytes.load_u32_le(raw, 8).cast_signed()
+    s.foe = (load_u64(raw, 12), load_u64(raw, 20))
+    s.owner = (load_u64(raw, 28), load_u64(raw, 36))
+    s
+}
+
+// ---------------------------------------------------------------- what players see
+
+pub const LOOK_AHEAD: u8 = 0
+pub const LOOK_AT: u8 = 1
+pub const LOOK_YAW: u8 = 2
+
+/// What the players around a duck need to know to draw it.
+@derive(Copy, Eq)
+pub struct Seen {
+    pub entity: u32
+    pub color: u8
+    pub tame: bool
+    pub angry: bool
+    pub sits: bool
+    pub baby: bool
+    /// One of LOOK_, with the entity that it looks at, or the yaw in degrees.
+    pub look: u8
+    pub at: u32
+}
+
+pub const SEEN_BYTES: u64 = 11
+
+pub fn Seen.bytes(s: Seen) -> std.bytes.Bytes {
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    b.push_u32_le(s.entity)
+    b.push_byte(s.color)
+    b.push_byte((if s.tame { 1u8 } else { 0u8 }) | (if s.angry { 2u8 } else { 0u8 }) | (if s.sits { 4u8 } else { 0u8 }) | (if s.baby { 8u8 } else { 0u8 }))
+    b.push_byte(s.look)
+    b.push_u32_le(s.at)
+    b
+}
+
+pub fn Seen.read(raw: [u8]) -> Option<Seen> {
+    if raw.len() < SEEN_BYTES { return .None }
+    let f: u8 = raw[5]
+    .Some(Seen { entity: std.bytes.load_u32_le(raw, 0), color: raw[4] & 15, tame: f & 1 != 0, angry: f & 2 != 0, sits: f & 4 != 0, baby: f & 8 != 0, look: raw[6], at: std.bytes.load_u32_le(raw, 7) })
+}

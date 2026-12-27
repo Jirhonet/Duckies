@@ -1,0 +1,83 @@
+namespace duckies
+
+// Logic tests that need no game. tools/e2e/duckies.py covers the rest.
+
+priv fn near(a: f64, b: f64) -> bool { std.f64.abs(a - b) < 0.0001f64 }
+
+/// The point (x, y, z) turned around z, then y, then x, as Marrow does with an attachment.
+priv fn turned(r: (f32, f32, f32), p: (f64, f64, f64)) -> (f64, f64, f64) {
+    let (a, b, c): (f64, f64, f64) = (r.0.to_f64() * PI / 180.0f64, r.1.to_f64() * PI / 180.0f64, r.2.to_f64() * PI / 180.0f64)
+    let (x, y, z): (f64, f64, f64) = (p.0 * std.f64.cos(c) - p.1 * std.f64.sin(c), p.0 * std.f64.sin(c) + p.1 * std.f64.cos(c), p.2)
+    let (x2, z2): (f64, f64) = (x * std.f64.cos(b) + z * std.f64.sin(b), z * std.f64.cos(b) - x * std.f64.sin(b))
+    (x2, y * std.f64.cos(a) - z2 * std.f64.sin(a), y * std.f64.sin(a) + z2 * std.f64.cos(a))
+}
+
+test "angles" {
+    // South is 0, west 90, north 180, east -90.
+    assert near(yaw_to(0.0f64, 1.0f64).to_f64(), 0.0f64) && near(yaw_to(-1.0f64, 0.0f64).to_f64(), 90.0f64) && near(yaw_to(1.0f64, 0.0f64).to_f64(), -90.0f64)
+    assert wrapped(540.0f32) == -180.0f32 && wrapped(-190.0f32) == 170.0f32
+    assert toward(170.0f32, -170.0f32, 5.0f32) == 175.0f32 && toward(10.0f32, 12.0f32, 5.0f32) == 12.0f32
+}
+
+test "duckweed turns to who places it" {
+    // Somebody who looks south stands north of it.
+    assert facing_player(0.0f32) == NORTH && facing_player(90.0f32) == EAST && facing_player(180.0f32) == SOUTH && facing_player(-90.0f32) == WEST
+    assert patch(1, NORTH) == (0i16, 0i16, 8i16, 8i16) && patch(1, EAST) == (8i16, 0i16, 16i16, 8i16) && patch(1, SOUTH) == (8i16, 8i16, 16i16, 16i16) && patch(1, WEST) == (0i16, 8i16, 8i16, 16i16)
+    assert patch(2, EAST) == (0i16, 0i16, 8i16, 8i16)
+}
+
+test "a head turns the way it looks" {
+    for yaw in [-70.0f32, 0.0f32, 30.0f32] {
+        for pitch in [-30.0f32, 0.0f32, 20.0f32, 90.0f32] {
+            // The beak of the model is at -z, and the model is upside down.
+            let (x, y, z) = turned(head_turn(yaw, pitch), (0.0f64, 0.0f64, -1.0f64))
+            let (x2, y2, z2) = on_head(yaw, pitch, 0.0f64, -1.0f64)
+            assert near(x, x2) && near(y, y2) && near(z, z2)
+            let (x3, y3, z3) = turned(head_turn(yaw, pitch), (0.0f64, 1.0f64, 0.0f64))
+            let (x4, y4, z4) = on_head(yaw, pitch, -1.0f64, 0.0f64)
+            assert near(x3, x4) && near(y3, y4) && near(z3, z4)
+        }
+    }
+    assert on_head(0.0f32, 0.0f32, 2.0f64, -3.0f64) == (0.0f64, 2.0f64, -3.0f64)
+}
+
+test "colors of babies" {
+    assert mixed(14, 4) == .Some(1u8) && mixed(4, 14) == .Some(1u8) && mixed(14, 13) == .None
+    assert baby_color(0, 15, true) == 7 && baby_color(14, 13, true) == 14 && baby_color(14, 13, false) == 13 && baby_color(14, 14, false) == 14
+}
+
+test "what a duck wants to hold" {
+    assert wants(THING, NOTHING) && !wants(THING, THING) && wants(SNACK, THING) && wants(WEED, SNACK) && !wants(WEED, WEED) && !wants(THING, WEED)
+    assert !consumable(THING) && consumable(SNACK) && consumable(WEED)
+}
+
+test "growing up" {
+    assert fed_age(BABY_AGE) == -21600 && fed_age(-10) == -10 && fed_age(0) == 0
+    assert older(-1) == 0 && older(5) == 4 && older(0) == 0
+}
+
+test "a duck stays at the surface" {
+    // Up from the bottom, slower near the surface, and down again when it is too high.
+    assert bob(2.0f64, 0.12f64, false) == 0.12f64 && bob(0.4f64, 0.12f64, false) < 0.0f64 && bob(0.1f64, 0.12f64, false) < 0.0f64
+    assert bob(0.1f64, -0.2f64, false) == -0.2f64 && bob(0.1f64, 0.3f64, false) == 0.3f64
+    assert bob(0.15f64, 0.12f64, true) > bob(0.15f64, 0.12f64, false)
+}
+
+test "what is saved and sent comes back the same" {
+    let s: Nature = Nature { color: 9, tame: true, sits: true, age: -5, anger: 400, foe: (0xF000000000000001, 2), owner: (3, 0xFFFFFFFFFFFFFFFF) }
+    assert s.bytes().len() == SAVED_BYTES && Nature.read(s.bytes().view_of()) == s
+    assert s.snbt().starts_with("[B;1b,9b,3b,0b,-5b,-1b,-1b,-1b,") && s.snbt().ends_with(",-1b]")
+    assert Nature.read([]) == Nature.new() && Nature.read([0u8; 44]) == Nature.new()
+    let v: Seen = Seen { entity: 70000, color: 3, tame: true, angry: false, sits: true, baby: false, look: LOOK_AT, at: 12 }
+    assert v.bytes().len() == SEEN_BYTES && Seen.read(v.bytes().view_of()) == .Some(v)
+    assert Seen.read([1u8]) == .None
+}
+
+test "luck is spread out" {
+    let l: Luck = Luck.new(5)
+    let hits: [i32; 3] = [0, 0, 0]
+    for _n in 0u64..3000 { hits[l.to(3).to_u64()] += 1 }
+    for h in hits { assert h > 850 && h < 1150 }
+    let p: f64 = l.part()
+    assert p >= 0.0f64 && p < 1.0f64
+}

@@ -1,0 +1,11 @@
+Package {
+    name: "duckies"
+    caps: []
+    unloaded: ["marrow.blood"]
+    deps: [
+        Dep { name: "marrow", caps: [] },
+        Dep { name: "ai", caps: [] },
+        Dep { name: "content", caps: [] },
+        Dep { name: "resource", caps: [] },
+    ]
+}

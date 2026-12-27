@@ -6,9 +6,10 @@
       "name": "Minecraft Client (:fabric)",
       "request": "launch",
       "command": "./gradlew :fabric:runClient",
-      "cwd": "${workspaceFolder}",
+      "cwd": "${workspaceFolder}/java",
       "env": {
-        "JAVA_HOME": "/usr/lib/jvm/java-21-openjdk"
+        "JAVA_HOME": "/usr/lib/jvm/java-21-openjdk",
+        "GRADLE_OPTS": "-Dorg.gradle.java.home=/usr/lib/jvm/java-21-openjdk"
       }
     },
     {
@@ -16,9 +17,10 @@
       "name": "Minecraft Client (:neoforge)",
       "request": "launch",
       "command": "./gradlew :neoforge:runClient",
-      "cwd": "${workspaceFolder}",
+      "cwd": "${workspaceFolder}/java",
       "env": {
-        "JAVA_HOME": "/usr/lib/jvm/java-21-openjdk"
+        "JAVA_HOME": "/usr/lib/jvm/java-21-openjdk",
+        "GRADLE_OPTS": "-Dorg.gradle.java.home=/usr/lib/jvm/java-21-openjdk"
       }
     }
   ]

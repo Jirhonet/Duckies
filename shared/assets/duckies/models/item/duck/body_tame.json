@@ -1,0 +1,36 @@
+{
+	"format_version": "26.3",
+	"credit": "Made with Blockbench",
+	"texture_size": [32, 32],
+	"textures": {
+		"duck_color": "duckies:item/duck_color"
+	},
+	"elements": [
+		{
+			"name": "body",
+			"from": [5.5, 6, 5],
+			"to": [10.5, 10, 11],
+			"faces": {
+				"north": {"uv": [3, 7, 5.5, 9], "texture": "#duck_color", "tintindex": 0},
+				"east": {"uv": [0, 7, 3, 9], "texture": "#duck_color", "tintindex": 0},
+				"south": {"uv": [8.5, 7, 11, 9], "texture": "#duck_color", "tintindex": 0},
+				"west": {"uv": [5.5, 7, 8.5, 9], "texture": "#duck_color", "tintindex": 0},
+				"up": {"uv": [5.5, 7, 3, 4], "texture": "#duck_color", "tintindex": 0},
+				"down": {"uv": [8, 4, 5.5, 7], "texture": "#duck_color", "tintindex": 0}
+			}
+		},
+		{
+			"name": "tail",
+			"from": [6.5, 10, 10],
+			"to": [9.5, 11, 11],
+			"faces": {
+				"north": {"uv": [8.5, 2, 10, 2.5], "texture": "#duck_color", "tintindex": 0},
+				"east": {"uv": [8, 2, 8.5, 2.5], "texture": "#duck_color", "tintindex": 0},
+				"south": {"uv": [10.5, 2, 12, 2.5], "texture": "#duck_color", "tintindex": 0},
+				"west": {"uv": [10, 2, 10.5, 2.5], "texture": "#duck_color", "tintindex": 0},
+				"up": {"uv": [10, 2, 8.5, 1.5], "texture": "#duck_color", "tintindex": 0},
+				"down": {"uv": [11.5, 1.5, 10, 2], "texture": "#duck_color", "tintindex": 0}
+			}
+		}
+	]
+}

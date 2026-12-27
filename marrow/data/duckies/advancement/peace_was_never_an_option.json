@@ -1,0 +1,24 @@
+{
+  "parent": "duckies:i_love_you",
+  "display": {
+    "icon": {
+      "id": "minecraft:golden_sword"
+    },
+    "title": {
+      "translate": "advancements.duckies.peace_was_never_an_option.title"
+    },
+    "description": {
+      "translate": "advancements.duckies.peace_was_never_an_option.description"
+    }
+  },
+  "criteria": {
+    "gave_sword": {
+      "trigger": "minecraft:impossible"
+    }
+  },
+  "requirements": [
+    [
+      "gave_sword"
+    ]
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "model": {
+    "type": "minecraft:model",
+    "model": "duckies:item/duck/head_tame",
+    "tints": [
+      {
+        "type": "minecraft:dye",
+        "default": -5231066
+      }
+    ]
+  }
+}

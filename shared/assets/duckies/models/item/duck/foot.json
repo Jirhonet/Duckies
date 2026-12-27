@@ -1,0 +1,23 @@
+{
+	"format_version": "26.3",
+	"credit": "Made with Blockbench",
+	"texture_size": [32, 32],
+	"textures": {
+		"duck": "duckies:item/duck"
+	},
+	"elements": [
+		{
+			"name": "foot",
+			"from": [7, 7, 7],
+			"to": [8, 8, 8],
+			"faces": {
+				"north": {"uv": [8.5, 3, 9, 3.5], "texture": "#duck"},
+				"east": {"uv": [8, 3, 8.5, 3.5], "texture": "#duck"},
+				"south": {"uv": [9.5, 3, 10, 3.5], "texture": "#duck"},
+				"west": {"uv": [9, 3, 9.5, 3.5], "texture": "#duck"},
+				"up": {"uv": [9, 3, 8.5, 2.5], "texture": "#duck"},
+				"down": {"uv": [9.5, 2.5, 9, 3], "texture": "#duck"}
+			}
+		}
+	]
+}

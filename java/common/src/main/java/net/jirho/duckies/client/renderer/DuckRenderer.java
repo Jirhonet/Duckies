@@ -1,5 +1,6 @@
 package net.jirho.duckies.client.renderer;
 
+import net.jirho.duckies.Duckies;
 import net.jirho.duckies.client.renderer.layers.DuckAngryLayer;
 import net.jirho.duckies.client.renderer.layers.DuckColorLayer;
 import net.jirho.duckies.client.renderer.layers.DuckHeldItemLayer;
@@ -8,10 +9,10 @@ import net.jirho.duckies.common.entity.Duck;
 import net.minecraft.client.renderer.entity.AgeableMobRenderer;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
 import net.minecraft.client.renderer.entity.state.HoldingEntityRenderState;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 
 public class DuckRenderer extends AgeableMobRenderer<Duck, DuckRenderState, DuckModel> {
-    private static final ResourceLocation TEXTURE = ResourceLocation.fromNamespaceAndPath("duckies", "textures/item/duck.png");
+    private static final Identifier TEXTURE = Duckies.id("textures/item/duck.png");
 
     public DuckRenderer(EntityRendererProvider.Context context) {
         super(context, new DuckModel(context.bakeLayer(DuckModel.LAYER_LOCATION)),
@@ -22,7 +23,7 @@ public class DuckRenderer extends AgeableMobRenderer<Duck, DuckRenderState, Duck
     }
 
     @Override
-    public ResourceLocation getTextureLocation(DuckRenderState state) {
+    public Identifier getTextureLocation(DuckRenderState state) {
         return TEXTURE;
     }
 

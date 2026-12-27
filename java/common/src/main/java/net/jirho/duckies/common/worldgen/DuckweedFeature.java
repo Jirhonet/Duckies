@@ -1,31 +1,24 @@
 package net.jirho.duckies.common.worldgen;
 
-import net.minecraft.core.registries.Registries;
+import com.mojang.serialization.MapCodec;
 import net.jirho.duckies.common.block.DuckweedBlock;
-import net.jirho.duckies.init.DuckiesRegistries;
+import net.jirho.duckies.init.DuckiesBlocks;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.resources.ResourceKey;
-import net.minecraft.resources.ResourceLocation;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.WorldGenLevel;
 import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.biome.Biomes;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.ChunkGenerator;
 import net.minecraft.world.level.levelgen.feature.Feature;
-import net.minecraft.world.level.levelgen.feature.FeaturePlaceContext;
-import net.minecraft.world.level.levelgen.feature.configurations.NoneFeatureConfiguration;
 
-public class DuckweedFeature extends Feature<NoneFeatureConfiguration> {
-    private static final ResourceKey<Biome> RIVER = ResourceKey.create(
-            Registries.BIOME,
-            ResourceLocation.parse("minecraft:river"));
-    private static final ResourceKey<Biome> SWAMP = ResourceKey.create(
-            Registries.BIOME,
-            ResourceLocation.parse("minecraft:swamp"));
-    private static final ResourceKey<Biome> MANGROVE_SWAMP = ResourceKey.create(
-            Registries.BIOME,
-            ResourceLocation.parse("minecraft:mangrove_swamp"));
+public class DuckweedFeature implements Feature {
+    // Each file in data/duckies/worldgen/feature has to become a feature of its own, so not one shared instance.
+    public static final MapCodec<DuckweedFeature> CODEC = MapCodec.unit(DuckweedFeature::new);
+
     private static final int MAX_SHORE_DISTANCE = 8;
     private static final int RIVER_SURFACE_SEARCH_RANGE = 4;
     private static final int RIVER_PATCH_SPREAD = 5;
@@ -34,16 +27,13 @@ public class DuckweedFeature extends Feature<NoneFeatureConfiguration> {
     private static final int SWAMP_SURFACE_SEARCH_RANGE = 4;
     private static final int SWAMP_ATTEMPTS_PER_PLACEMENT = 10;
 
-    public DuckweedFeature() {
-        super(NoneFeatureConfiguration.CODEC);
+    @Override
+    public MapCodec<DuckweedFeature> codec() {
+        return CODEC;
     }
 
     @Override
-    public boolean place(FeaturePlaceContext<NoneFeatureConfiguration> context) {
-        WorldGenLevel level = context.level();
-        BlockPos origin = context.origin();
-        RandomSource random = context.random();
-
+    public boolean place(WorldGenLevel level, ChunkGenerator chunkGenerator, RandomSource random, BlockPos origin) {
         if (isSwampBiome(level, origin)) {
             return placeSwamp(level, origin, random);
         }
@@ -52,7 +42,7 @@ public class DuckweedFeature extends Feature<NoneFeatureConfiguration> {
     }
 
     private static boolean placeSwamp(WorldGenLevel level, BlockPos origin, RandomSource random) {
-        BlockState duckweed = DuckiesRegistries.DUCKWEED.get().defaultBlockState();
+        BlockState duckweed = DuckiesBlocks.DUCKWEED.defaultBlockState();
         boolean placedAny = false;
 
         for (int attempt = 0; attempt < SWAMP_ATTEMPTS_PER_PLACEMENT; attempt++) {
@@ -82,7 +72,7 @@ public class DuckweedFeature extends Feature<NoneFeatureConfiguration> {
             return false;
         }
 
-        BlockState duckweed = DuckiesRegistries.DUCKWEED.get().defaultBlockState();
+        BlockState duckweed = DuckiesBlocks.DUCKWEED.defaultBlockState();
         boolean placedAny = false;
         int patchSize = 8 + random.nextInt(9);
 
@@ -112,12 +102,12 @@ public class DuckweedFeature extends Feature<NoneFeatureConfiguration> {
     }
 
     private static boolean isSwampBiome(ResourceKey<Biome> biome) {
-        return biome.equals(SWAMP) || biome.equals(MANGROVE_SWAMP);
+        return biome.equals(Biomes.SWAMP) || biome.equals(Biomes.MANGROVE_SWAMP);
     }
 
     private static boolean isNearRiverEdge(WorldGenLevel level, BlockPos placePos) {
         BlockPos waterPos = placePos.below();
-        if (!level.getBiome(waterPos).unwrapKey().filter(RIVER::equals).isPresent()) {
+        if (!level.getBiome(waterPos).unwrapKey().filter(Biomes.RIVER::equals).isPresent()) {
             return false;
         }
 
@@ -138,7 +128,7 @@ public class DuckweedFeature extends Feature<NoneFeatureConfiguration> {
     }
 
     private static boolean isShoreOrBiomeBoundary(WorldGenLevel level, BlockPos sample) {
-        if (!level.getBiome(sample).unwrapKey().filter(RIVER::equals).isPresent()) {
+        if (!level.getBiome(sample).unwrapKey().filter(Biomes.RIVER::equals).isPresent()) {
             return true;
         }
 
@@ -177,7 +167,7 @@ public class DuckweedFeature extends Feature<NoneFeatureConfiguration> {
 
     private static boolean canPlaceAt(WorldGenLevel level, BlockPos placePos) {
         BlockState existing = level.getBlockState(placePos);
-        if (existing.is(DuckiesRegistries.DUCKWEED.get())) {
+        if (existing.is(DuckiesBlocks.DUCKWEED)) {
             return existing.getValue(DuckweedBlock.FLOWER_AMOUNT) < DuckweedBlock.MAX_AMOUNT;
         }
 

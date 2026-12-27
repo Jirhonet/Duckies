@@ -1,5 +1,7 @@
 A simple mod that adds tameable ducks to Minecraft.
 
+![Ducks swimming between duckweed](art/gallery/swimming-ducks.png)
+
 ### Ducks
 
 - Ducks are neutral mobs (they will attack when provoked).
@@ -31,27 +33,30 @@ The mod exists twice, in two languages, with one set of art:
 
 | Folder | What is in it |
 |---|---|
-| `shared/` | Everything both versions use: textures, models, sounds, texts, the icon and item tags. Change it once and both get it |
-| `java/` | The Fabric and NeoForge version, in Java, with Architectury. `common/` has the mod, `fabric/` and `neoforge/` what differs per loader |
+| `shared/` | Everything both versions use: textures, models, sounds, texts, the icon, tags, loot tables and most advancements. Change it once and both get it |
+| `java/` | The Fabric and NeoForge version, in Java. `common/` has the mod and only uses Minecraft itself, `fabric/` and `neoforge/` register it with their loader |
 | `marrow/` | The [Marrow](https://marrowmc.com) version, in Blood. How it works is in [marrow/DESIGN.md](marrow/DESIGN.md) |
-| `art/` | Blockbench projects |
+| `art/` | The Blockbench project, and in `gallery/` the pictures that are on [Modrinth](https://modrinth.com/mod/duckies/gallery) |
 
-Files that are written differently per Minecraft version or loader are not shared: advancements, loot tables, world generation, and the
-item definitions in `marrow/assets/`. The same file may not be in `shared/` and in one of the versions.
+What differs is not shared: the advancement for taming, the features of the world generation, and the item definitions in
+`marrow/assets/`. The same file may not be in `shared/` and in one of the versions. Both versions have to be for the same Minecraft
+version, because loot tables and advancements change between versions.
+
+The name, description and icon that a loader shows are in `java/fabric/src/main/resources/fabric.mod.json`,
+`java/neoforge/src/main/resources/META-INF/neoforge.mods.toml` and `marrow/marrow.blood`.
 
 All textures of the duck are in `textures/item/`, not `textures/entity/`, because Marrow draws a duck with item models and those can
 only use textures from there. The Java version does not mind.
 
-**Java** needs Java 21. The Minecraft version and those of the loaders are in `java/gradle.properties`.
+**Java** needs Java 25, which Gradle downloads if it is not there. The versions of Minecraft and the loaders are in
+`java/gradle.properties`.
 
 ```
 cd java
-./gradlew build copyReleaseJars    # jars in .output/
-./gradlew :fabric:runClient        # or :neoforge:runClient
+./gradlew build copyReleaseJars        # jars in .output/
+./gradlew :fabric:runClient            # or :neoforge:runClient
+./gradlew :fabric:runClientGameTest    # plays the mod by itself, takes a minute. Pictures in fabric/build/run/clientGameTest/screenshots/
 ```
-
-If Gradle says it is using another Java, `~/.gradle/gradle.properties` chooses one. Add
-`-Dorg.gradle.java.home=/usr/lib/jvm/java-21-openjdk` to go past it. The tasks for VS Code already do.
 
 **Marrow** needs Marrow and Blood, in the versions at the top of `marrow/mod`. Works on Linux.
 

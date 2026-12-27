@@ -2,10 +2,9 @@ package net.jirho.duckies.client.renderer.layers;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.math.Axis;
-
 import net.jirho.duckies.client.renderer.DuckRenderState;
 import net.jirho.duckies.client.renderer.model.DuckModel;
-import net.minecraft.client.renderer.MultiBufferSource;
+import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.entity.RenderLayerParent;
 import net.minecraft.client.renderer.entity.layers.RenderLayer;
 import net.minecraft.client.renderer.item.ItemStackRenderState;
@@ -19,8 +18,7 @@ public class DuckHeldItemLayer extends RenderLayer<DuckRenderState, DuckModel> {
     }
 
     @Override
-    public void render(PoseStack poseStack, MultiBufferSource buffer, int packedLight, DuckRenderState state,
-            float yRot, float xRot) {
+    public void submit(PoseStack poseStack, SubmitNodeCollector collector, int light, DuckRenderState state, float yRot, float xRot) {
         ItemStackRenderState heldItem = state.heldItem;
         if (heldItem.isEmpty()) {
             return;
@@ -35,10 +33,10 @@ public class DuckHeldItemLayer extends RenderLayer<DuckRenderState, DuckModel> {
                 (model.heldItem.x - model.head.x) / 16.0F,
                 (heldItemY - model.head.y) / 16.0F,
                 (model.heldItem.z - model.head.z) / 16.0F);
-        poseStack.mulPose(Axis.XP.rotationDegrees(90.0F));
-        poseStack.mulPose(Axis.ZP.rotationDegrees(180.0F));
+        poseStack.rotateDegrees(Axis.XP, 90.0F);
+        poseStack.rotateDegrees(Axis.ZP, 180.0F);
 
-        heldItem.render(poseStack, buffer, packedLight, OverlayTexture.NO_OVERLAY);
+        heldItem.submit(poseStack, collector, light, OverlayTexture.NO_OVERLAY, state.outlineColor);
         poseStack.popPose();
     }
 }

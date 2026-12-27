@@ -1,9 +1,9 @@
 package net.jirho.duckies.client.renderer.model;
 
-import java.util.Set;
+import java.util.Map;
 
+import net.jirho.duckies.Duckies;
 import net.jirho.duckies.client.renderer.DuckRenderState;
-import net.minecraft.client.model.BabyModelTransform;
 import net.minecraft.client.model.EntityModel;
 import net.minecraft.client.model.geom.ModelLayerLocation;
 import net.minecraft.client.model.geom.ModelPart;
@@ -12,21 +12,14 @@ import net.minecraft.client.model.geom.builders.CubeDeformation;
 import net.minecraft.client.model.geom.builders.CubeListBuilder;
 import net.minecraft.client.model.geom.builders.LayerDefinition;
 import net.minecraft.client.model.geom.builders.MeshDefinition;
-import net.minecraft.client.model.geom.builders.MeshTransformer;
 import net.minecraft.client.model.geom.builders.PartDefinition;
-import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
 
 public class DuckModel extends EntityModel<DuckRenderState> {
     public static final ModelLayerLocation LAYER_LOCATION = new ModelLayerLocation(
-            ResourceLocation.fromNamespaceAndPath("duckies", "duck"), "main");
+            Duckies.id("duck"), "main");
     public static final ModelLayerLocation BABY_LAYER_LOCATION = new ModelLayerLocation(
-            ResourceLocation.fromNamespaceAndPath("duckies", "duck_baby"), "main");
-    public static final float BABY_HEAD_SCALE = 2.0F;
-    public static final float BABY_Y_HEAD_OFFSET = 9.7F;
-    public static final float BABY_Z_HEAD_OFFSET = 1.0F;
-    public static final MeshTransformer BABY_TRANSFORMER = new BabyModelTransform(
-            true, BABY_Y_HEAD_OFFSET, BABY_Z_HEAD_OFFSET, BABY_HEAD_SCALE, 2.0F, 24.0F, Set.of("head", "held_item"));
+            Duckies.id("duck_baby"), "main");
     private static final float FALLING_FOOT_SWING_SPEED = 1.75F;
 
     public final ModelPart head;
@@ -70,8 +63,18 @@ public class DuckModel extends EntityModel<DuckRenderState> {
         return LayerDefinition.create(meshDefinition, 32, 32);
     }
 
+    /** The adult at half its size, with a head that is larger for its body. */
     public static LayerDefinition createBabyBodyLayer() {
-        return createBodyLayer().apply(BABY_TRANSFORMER);
+        return createBodyLayer().apply(adult -> {
+            MeshDefinition baby = new MeshDefinition();
+            for (Map.Entry<String, PartDefinition> part : adult.getRoot().getChildren()) {
+                boolean onHead = part.getKey().equals("head") || part.getKey().equals("held_item");
+                baby.getRoot().addOrReplaceChild(part.getKey(), part.getValue().transformed(pose -> onHead
+                        ? pose.translated(0.0F, 9.7F, 1.0F).scaled(0.75F)
+                        : pose.translated(0.0F, 24.0F, 0.0F).scaled(0.5F)));
+            }
+            return baby;
+        });
     }
 
     @Override

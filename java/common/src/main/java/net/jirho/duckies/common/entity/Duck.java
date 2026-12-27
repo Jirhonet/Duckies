@@ -1,19 +1,20 @@
 package net.jirho.duckies.common.entity;
 
-import java.util.List;
 import java.util.UUID;
 
 import net.jirho.duckies.common.advancement.DuckiesAdvancements;
-import net.jirho.duckies.init.DuckiesRegistries;
+import net.jirho.duckies.init.DuckiesEntities;
+import net.jirho.duckies.init.DuckiesItems;
+import net.jirho.duckies.init.DuckiesSounds;
 import net.jirho.duckies.init.DuckiesTags;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.particles.ItemParticleOption;
 import net.minecraft.core.particles.ParticleTypes;
-import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvent;
@@ -28,11 +29,11 @@ import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.entity.AgeableMob;
 import net.minecraft.world.entity.EntityDimensions;
+import net.minecraft.world.entity.EntityReference;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.entity.NeutralMob;
 import net.minecraft.world.entity.Pose;
@@ -56,37 +57,35 @@ import net.minecraft.world.entity.animal.Animal;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.DyeColor;
-import net.minecraft.world.item.DyeItem;
-import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.ItemStackTemplate;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.alchemy.PotionContents;
-import net.minecraft.world.item.crafting.CraftingInput;
-import net.minecraft.world.item.crafting.RecipeType;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LevelAccessor;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.pathfinder.PathType;
+import net.minecraft.world.level.storage.ValueInput;
+import net.minecraft.world.level.storage.ValueOutput;
 import net.minecraft.world.phys.Vec3;
+import org.jspecify.annotations.Nullable;
 
 public class Duck extends TamableAnimal implements NeutralMob {
     private static final EntityDataAccessor<Integer> DATA_COLOR = SynchedEntityData.defineId(Duck.class,
             EntityDataSerializers.INT);
-    private static final EntityDataAccessor<Integer> DATA_REMAINING_ANGER_TIME = SynchedEntityData.defineId(Duck.class,
-            EntityDataSerializers.INT);
+    private static final EntityDataAccessor<Long> DATA_ANGER_END_TIME = SynchedEntityData.defineId(Duck.class,
+            EntityDataSerializers.LONG);
     private static final UniformInt PERSISTENT_ANGER_TIME = TimeUtil.rangeOfSeconds(20, 39);
+    private static final SoundEvent STEP_SOUND = SoundEvent.createVariableRangeEvent(Identifier.withDefaultNamespace("entity.chicken.step"));
     private static final int HELD_ITEM_CONSUME_DELAY = 100;
     private static final float WATER_SWIM_SPEED_SCALE = 0.5F;
-    private static final EntityDataAccessor<Boolean> DATA_SUFFOCATING = SynchedEntityData.defineId(Duck.class,
-            EntityDataSerializers.BOOLEAN);
-    private UUID persistentAngerTarget;
+    private @Nullable EntityReference<LivingEntity> persistentAngerTarget;
     private int ticksSinceEaten;
-    private UUID consumableProvider;
+    private @Nullable UUID consumableProvider;
 
     public Duck(EntityType<? extends TamableAnimal> entityType, Level level) {
         super(entityType, level);
         this.setPathfindingMalus(PathType.WATER, 0.0F);
-        this.setCanPickUpLoot(true);
     }
 
     @Override
@@ -121,27 +120,24 @@ public class Duck extends TamableAnimal implements NeutralMob {
     }
 
     @Override
-    public void addAdditionalSaveData(CompoundTag tag) {
-        super.addAdditionalSaveData(tag);
-        tag.putByte("Color", (byte) this.getColor().getId());
-        this.addPersistentAngerSaveData(tag);
+    protected void addAdditionalSaveData(ValueOutput output) {
+        super.addAdditionalSaveData(output);
+        output.putByte("Color", (byte) this.getColor().getId());
+        this.addPersistentAngerSaveData(output);
     }
 
     @Override
-    public void readAdditionalSaveData(CompoundTag tag) {
-        super.readAdditionalSaveData(tag);
-        if (tag.contains("Color", 99)) {
-            this.setColor(DyeColor.byId(tag.getInt("Color")));
-        }
-        this.readPersistentAngerSaveData(this.level(), tag);
+    protected void readAdditionalSaveData(ValueInput input) {
+        super.readAdditionalSaveData(input);
+        input.getInt("Color").ifPresent(color -> this.setColor(DyeColor.byId(color)));
+        this.readPersistentAngerSaveData(this.level(), input);
     }
 
     @Override
     protected void defineSynchedData(SynchedEntityData.Builder builder) {
         super.defineSynchedData(builder);
         builder.define(DATA_COLOR, DyeColor.RED.getId());
-        builder.define(DATA_REMAINING_ANGER_TIME, 0);
-        builder.define(DATA_SUFFOCATING, false);
+        builder.define(DATA_ANGER_END_TIME, -1L);
     }
 
     public DyeColor getColor() {
@@ -155,7 +151,7 @@ public class Duck extends TamableAnimal implements NeutralMob {
     @Override
     public void tick() {
         super.tick();
-        if (!this.level().isClientSide) {
+        if (!this.level().isClientSide()) {
             this.updatePersistentAnger((ServerLevel) this.level(), true);
             ++this.ticksSinceEaten;
             this.tryConsumeHeldItem();
@@ -173,13 +169,14 @@ public class Duck extends TamableAnimal implements NeutralMob {
         }
     }
 
-    @Override
-    public boolean causeFallDamage(float distance, float damageMultiplier, DamageSource source) {
-        return false;
-    }
-
     public boolean canMove() {
         return !this.isOrderedToSit();
+    }
+
+    /** Always, also when it is summoned: Minecraft reads this from the saved data of a mob, and turns it off if it is not in there. */
+    @Override
+    public boolean canPickUpLoot() {
+        return true;
     }
 
     public boolean canTakeItem(ItemStack stack) {
@@ -238,7 +235,7 @@ public class Duck extends TamableAnimal implements NeutralMob {
     }
 
     private boolean isDuckweed(ItemStack stack) {
-        return stack.is(DuckiesRegistries.DUCKWEED_ITEM.get());
+        return stack.is(DuckiesItems.DUCKWEED);
     }
 
     private boolean isHoldingDuckweed() {
@@ -275,19 +272,16 @@ public class Duck extends TamableAnimal implements NeutralMob {
         PotionContents contents = drunkItem.get(DataComponents.POTION_CONTENTS);
         if (contents != null) {
             for (MobEffectInstance effect : contents.getAllEffects()) {
-                if (effect.getEffect().value().isInstantenous()) {
-                    effect.getEffect().value().applyInstantenousEffect(
+                if (effect.getEffect().value().isInstantaneous()) {
+                    effect.getEffect().value().applyInstantaneousEffect(
                             (ServerLevel) this.level(), this, this, this, effect.getAmplifier(), 1.0D);
                 } else {
                     this.addEffect(new MobEffectInstance(effect));
                 }
             }
         }
-        if (this.consumableProvider != null && this.level() instanceof ServerLevel serverLevel) {
-            Player player = serverLevel.getPlayerByUUID(this.consumableProvider);
-            if (player instanceof ServerPlayer serverPlayer) {
-                DuckiesAdvancements.grant(serverPlayer, DuckiesAdvancements.LEMONADE_STAND, "fed_potion");
-            }
+        if (this.consumableProvider != null && this.level().getPlayerByUUID(this.consumableProvider) instanceof ServerPlayer player) {
+            DuckiesAdvancements.grant(player, DuckiesAdvancements.LEMONADE_STAND, "fed_potion");
         }
         this.consumableProvider = null;
         this.ticksSinceEaten = 0;
@@ -296,7 +290,7 @@ public class Duck extends TamableAnimal implements NeutralMob {
     private void spawnEatParticles(ItemStack stack) {
         if (this.level() instanceof ServerLevel serverLevel) {
             serverLevel.sendParticles(
-                    new ItemParticleOption(ParticleTypes.ITEM, stack),
+                    new ItemParticleOption(ParticleTypes.ITEM, ItemStackTemplate.fromNonEmptyStack(stack)),
                     this.getX(),
                     this.getY() + (double) this.getBbHeight() * 0.5D,
                     this.getZ(),
@@ -331,29 +325,17 @@ public class Duck extends TamableAnimal implements NeutralMob {
         itemEntity.discard();
         this.ticksSinceEaten = 0;
 
-        UUID provider = this.getItemProvider(itemEntity);
-        if (provider != null) {
-            Player player = level.getPlayerByUUID(provider);
-            if (player instanceof ServerPlayer serverPlayer) {
-                if (pickedUpItem.is(ItemTags.SWORDS)) {
-                    DuckiesAdvancements.grant(serverPlayer, DuckiesAdvancements.PEACE_WAS_NEVER_AN_OPTION,
-                            "gave_sword");
-                } else if (pickedUpItem.is(Items.POTION) && this.hasEffectivePotionEffects(pickedUpItem)) {
-                    this.consumableProvider = provider;
-                }
+        if (itemEntity.getOwner() instanceof ServerPlayer player) {
+            if (pickedUpItem.is(ItemTags.SWORDS)) {
+                DuckiesAdvancements.grant(player, DuckiesAdvancements.PEACE_WAS_NEVER_AN_OPTION, "gave_sword");
+            } else if (this.isDrinkablePotion(pickedUpItem)) {
+                this.consumableProvider = player.getUUID();
             }
         }
     }
 
-    private UUID getItemProvider(ItemEntity itemEntity) {
-        if (itemEntity.thrower != null) {
-            return itemEntity.thrower;
-        }
-        return itemEntity.target;
-    }
-
     private void spitOutItem(ItemStack stack) {
-        if (stack.isEmpty() || this.level().isClientSide) {
+        if (stack.isEmpty() || this.level().isClientSide()) {
             return;
         }
 
@@ -379,13 +361,9 @@ public class Duck extends TamableAnimal implements NeutralMob {
         return true;
     }
 
-    public void setSuffocating(boolean suffocating) {
-        this.entityData.set(DATA_SUFFOCATING, suffocating);
-    }
-
     @Override
     public boolean isFood(ItemStack stack) {
-        return stack.is(DuckiesRegistries.DUCKWEED_ITEM.get());
+        return stack.is(DuckiesItems.DUCKWEED);
     }
 
     @Override
@@ -407,11 +385,11 @@ public class Duck extends TamableAnimal implements NeutralMob {
     @Override
     public InteractionResult mobInteract(Player player, InteractionHand hand) {
         ItemStack itemStack = player.getItemInHand(hand);
-        if (this.level().isClientSide) {
+        if (this.level().isClientSide()) {
             if ((this.isFood(itemStack) || this.isDuckEdible(itemStack)) && this.getHealth() < this.getMaxHealth()) {
                 return InteractionResult.SUCCESS;
             }
-            if (this.isTame() && itemStack.getItem() instanceof DyeItem) {
+            if (this.isTame() && itemStack.has(DataComponents.DYE)) {
                 return InteractionResult.SUCCESS;
             }
             if (this.isTame() && this.isOwnedBy(player) && !this.isFood(itemStack)) {
@@ -425,21 +403,16 @@ public class Duck extends TamableAnimal implements NeutralMob {
 
         if (this.isTame()) {
             if ((this.isFood(itemStack) || this.isDuckEdible(itemStack)) && this.getHealth() < this.getMaxHealth()) {
-                if (!player.getAbilities().instabuild) {
-                    itemStack.shrink(1);
-                }
                 this.feedDuckEdible(itemStack);
+                itemStack.consume(1, player);
                 return InteractionResult.CONSUME;
             }
 
-            Item item = itemStack.getItem();
-            if (item instanceof DyeItem dyeItem) {
-                DyeColor dyeColor = dyeItem.getDyeColor();
+            DyeColor dyeColor = itemStack.get(DataComponents.DYE);
+            if (dyeColor != null) {
                 if (dyeColor != this.getColor()) {
                     this.setColor(dyeColor);
-                    if (!player.getAbilities().instabuild) {
-                        itemStack.shrink(1);
-                    }
+                    itemStack.consume(1, player);
                 }
                 return InteractionResult.SUCCESS;
             }
@@ -453,9 +426,7 @@ public class Duck extends TamableAnimal implements NeutralMob {
         }
 
         if (this.isFood(itemStack)) {
-            if (!player.getAbilities().instabuild) {
-                itemStack.shrink(1);
-            }
+            itemStack.consume(1, player);
             if (this.random.nextInt(3) == 0) {
                 this.tame(player);
                 this.navigation.stop();
@@ -469,10 +440,8 @@ public class Duck extends TamableAnimal implements NeutralMob {
         }
 
         if ((this.isFood(itemStack) || this.isDuckEdible(itemStack)) && this.getHealth() < this.getMaxHealth()) {
-            if (!player.getAbilities().instabuild) {
-                itemStack.shrink(1);
-            }
             this.feedDuckEdible(itemStack);
+            itemStack.consume(1, player);
             return InteractionResult.CONSUME;
         }
 
@@ -503,108 +472,77 @@ public class Duck extends TamableAnimal implements NeutralMob {
 
     @Override
     public AgeableMob getBreedOffspring(ServerLevel level, AgeableMob parent) {
-        Duck duck = DuckiesRegistries.DUCK.get().create(level, EntitySpawnReason.BREEDING);
-        UUID owner = this.getOwnerUUID();
-        if (owner != null) {
-            duck.setOwnerUUID(owner);
+        Duck duck = DuckiesEntities.DUCK.create(level, EntitySpawnReason.BREEDING);
+        if (this.isTame()) {
+            duck.setOwnerReference(this.getOwnerReference());
             duck.setTame(true, true);
         }
-        duck.setColor(this.getOffspringColor(level, (Duck) parent));
+        duck.setColor(DyeColor.getMixedColor(level, this.getColor(), ((Duck) parent).getColor()));
         return duck;
     }
 
-    private DyeColor getOffspringColor(ServerLevel level, Duck otherParent) {
-        DyeColor parentColor = this.getColor();
-        DyeColor otherColor = otherParent.getColor();
-        CraftingInput container = makeDyeContainer(parentColor, otherColor);
-        return level.recipeAccess()
-                .getRecipeFor(RecipeType.CRAFTING, container, level)
-                .map(recipe -> recipe.value().assemble(container, level.registryAccess()))
-                .map(ItemStack::getItem)
-                .filter(DyeItem.class::isInstance)
-                .map(DyeItem.class::cast)
-                .map(DyeItem::getDyeColor)
-                .orElseGet(() -> this.random.nextBoolean() ? parentColor : otherColor);
-    }
-
-    private static CraftingInput makeDyeContainer(DyeColor first, DyeColor second) {
-        return CraftingInput.of(2, 1, List.of(
-                new ItemStack(DyeItem.byColor(first)),
-                new ItemStack(DyeItem.byColor(second))));
-    }
-
+    /** Like that of other animals, but at a speed that depends on how fast the duck walks. */
     @Override
-    public void travel(Vec3 vector) {
-        if (this.isEffectiveAi() && this.isInWater() && this.isAffectedByFluids()) {
-            double yBefore = this.getY();
-            float waterSlowDown = this.getWaterSlowDown();
-
-            this.moveRelative(this.getSpeed() * WATER_SWIM_SPEED_SCALE, vector);
-            this.move(MoverType.SELF, this.getDeltaMovement());
-            Vec3 movement = this.getDeltaMovement();
-
-            if (this.horizontalCollision && this.onClimbable()) {
-                movement = new Vec3(movement.x, 0.2D, movement.z);
-            }
-
-            this.setDeltaMovement(movement.multiply(waterSlowDown, 0.8D, waterSlowDown));
-            movement = this.getFluidFallingAdjustedMovement(0.08D, movement.y <= 0.0D, this.getDeltaMovement());
-            this.setDeltaMovement(movement);
-
-            if (this.horizontalCollision) {
-                movement = this.getDeltaMovement();
-                if (this.isFree(movement.x, movement.y + 0.6D - this.getY() + yBefore, movement.z)) {
-                    this.setDeltaMovement(movement.x, 0.3D, movement.z);
-                }
-            }
-        } else {
-            super.travel(vector);
+    protected void travelInWater(Vec3 input, double baseGravity, boolean isFalling, double oldY) {
+        float waterSlowDown = this.getWaterSlowDown();
+        this.moveRelative(this.getSpeed() * WATER_SWIM_SPEED_SCALE, input);
+        this.move(MoverType.SELF, this.getDeltaMovement());
+        Vec3 movement = this.getDeltaMovement();
+        if (this.horizontalCollision && this.onClimbable()) {
+            movement = new Vec3(movement.x, 0.2D, movement.z);
         }
+        movement = movement.multiply(waterSlowDown, 0.8D, waterSlowDown);
+        movement = this.getFluidFallingAdjustedMovement(baseGravity, isFalling, movement);
+        // Onto the bank.
+        if (this.horizontalCollision && this.isFree(movement.x, movement.y + 0.6D - this.getY() + oldY, movement.z)) {
+            movement = new Vec3(movement.x, 0.3D, movement.z);
+        }
+        this.setDeltaMovement(movement);
     }
 
     @Override
-    public int getRemainingPersistentAngerTime() {
-        return this.entityData.get(DATA_REMAINING_ANGER_TIME);
+    public long getPersistentAngerEndTime() {
+        return this.entityData.get(DATA_ANGER_END_TIME);
     }
 
     @Override
-    public void setRemainingPersistentAngerTime(int time) {
-        this.entityData.set(DATA_REMAINING_ANGER_TIME, time);
+    public void setPersistentAngerEndTime(long time) {
+        this.entityData.set(DATA_ANGER_END_TIME, time);
     }
 
     @Override
-    public UUID getPersistentAngerTarget() {
+    public @Nullable EntityReference<LivingEntity> getPersistentAngerTarget() {
         return this.persistentAngerTarget;
     }
 
     @Override
-    public void setPersistentAngerTarget(UUID id) {
-        this.persistentAngerTarget = id;
+    public void setPersistentAngerTarget(@Nullable EntityReference<LivingEntity> target) {
+        this.persistentAngerTarget = target;
     }
 
     @Override
     public void startPersistentAngerTimer() {
-        this.setRemainingPersistentAngerTime(PERSISTENT_ANGER_TIME.sample(this.random));
+        this.setTimeToRemainAngry(PERSISTENT_ANGER_TIME.sample(this.random));
     }
 
     @Override
     protected SoundEvent getAmbientSound() {
-        return this.isAggressive() ? DuckiesRegistries.DUCK_ATTACK.get() : DuckiesRegistries.DUCK_AMBIENT.get();
+        return this.isAggressive() ? DuckiesSounds.DUCK_ATTACK : DuckiesSounds.DUCK_AMBIENT;
     }
 
     @Override
     protected SoundEvent getHurtSound(DamageSource source) {
-        return DuckiesRegistries.DUCK_HURT.get();
+        return DuckiesSounds.DUCK_HURT;
     }
 
     @Override
     protected SoundEvent getDeathSound() {
-        return DuckiesRegistries.DUCK_DEATH.get();
+        return DuckiesSounds.DUCK_DEATH;
     }
 
     @Override
     protected void playStepSound(BlockPos pos, BlockState state) {
-        this.playSound(SoundEvents.CHICKEN_STEP, 0.15F, 1.0F);
+        this.playSound(STEP_SOUND, 0.15F, 1.0F);
     }
 
     public static boolean canSpawn(EntityType<Duck> entity, LevelAccessor level, EntitySpawnReason spawnType, BlockPos pos,

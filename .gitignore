@@ -7,8 +7,6 @@ out/
 classes/
 run/
 remappedSrc/
-fabric/run/
-neoforge/run/
 debug.log
 
 # eclipse
@@ -25,10 +23,7 @@ debug.log
 # vscode
 
 .settings/
-.vscode/*
-!.vscode/launch.json
-!.vscode/tasks.json
-!.vscode/settings.json
+.vscode/
 bin/
 .classpath
 .project

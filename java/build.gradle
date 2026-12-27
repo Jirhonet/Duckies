@@ -1,101 +1,42 @@
 plugins {
-    id "architectury-plugin" version "3.5-SNAPSHOT"
-    id "dev.architectury.loom" version "1.7-SNAPSHOT" apply false
-}
-
-architectury {
-    minecraft = rootProject.minecraft_version
+    id "net.fabricmc.fabric-loom" version "1.20.2" apply false
+    id "net.neoforged.moddev" version "2.0.152" apply false
 }
 
 subprojects {
-    apply plugin: "dev.architectury.loom"
+    apply plugin: "java"
 
-    loom {
-        silentMojangMappingsLicense()
-    }
+    group = "net.jirho.duckies"
+    version = "${minecraft_version}-${mod_version}-${project.name}"
+    base.archivesName = "duckies"
 
-    dependencies {
-        minecraft "com.mojang:minecraft:${rootProject.minecraft_version}"
-        mappings loom.officialMojangMappings()
+    java.toolchain.languageVersion = JavaLanguageVersion.of(25)
+
+    tasks.withType(JavaCompile).configureEach {
+        options.encoding = "UTF-8"
+        options.release = 25
     }
 }
 
-allprojects {
-    apply plugin: "java"
-    apply plugin: "architectury-plugin"
-    apply plugin: "maven-publish"
+// Fabric and NeoForge each compile the common code themselves, against their own Minecraft.
+configure([project(":fabric"), project(":neoforge")]) {
+    def common = project(":common").projectDir
 
-    base {
-        archivesName = rootProject.archives_base_name
+    sourceSets.main.java.srcDir "$common/src/main/java"
+    // Textures, models, sounds and texts, which the Marrow version uses too.
+    sourceSets.main.resources.srcDir rootProject.file("../shared")
+    sourceSets.main.resources.srcDir "$common/src/main/resources"
+
+    tasks.named("processResources") {
+        def values = [version: mod_version, minecraft_version: minecraft_version, fabric_loader_version: fabric_loader_version, neoforge_version: neoforge_version]
+        inputs.properties values
+        filesMatching(["fabric.mod.json", "META-INF/neoforge.mods.toml"]) { expand values }
     }
 
-    version = "${rootProject.minecraft_version}-${rootProject.mod_version}"
-    group = rootProject.maven_group
-
-    repositories {
-        maven { url "https://maven.neoforged.net/releases/" }
-    }
-
-    tasks.withType(JavaCompile) {
-        options.encoding = "UTF-8"
-        options.release = 21
-    }
-
-    java {
-        toolchain {
-            languageVersion = JavaLanguageVersion.of(21)
-        }
-        withSourcesJar()
-    }
+    tasks.named("jar") { from rootProject.file("../LICENSE") }
 }
 
 tasks.register("copyReleaseJars", Copy) {
-    dependsOn(":fabric:remapJar", ":neoforge:remapJar")
-
-    from(project(":fabric").tasks.remapJar.outputs.files)
-    from(project(":neoforge").tasks.remapJar.outputs.files)
-    into(layout.projectDirectory.dir("../.output"))
-}
-
-tasks.register("refreshIdeClean") {
-    dependsOn(":common:clean", ":fabric:clean", ":neoforge:clean")
-}
-
-tasks.register("refreshIdeSourcesCommon") {
-    dependsOn(":common:genSources", ":common:validateAccessWidener", "refreshIdeClean")
-}
-
-tasks.register("refreshIdeSourcesFabric") {
-    dependsOn(":fabric:genSources", ":fabric:validateAccessWidener", "refreshIdeSourcesCommon")
-}
-
-tasks.register("refreshIdeSourcesNeoForge") {
-    dependsOn(":neoforge:genSources", ":neoforge:validateAccessWidener", "refreshIdeSourcesFabric")
-}
-
-tasks.register("refreshIdeCompile") {
-    dependsOn(
-        ":common:compileJava", ":fabric:compileJava", ":neoforge:compileJava",
-        "refreshIdeSourcesNeoForge"
-    )
-}
-
-tasks.register("refreshIdeEclipse") {
-    dependsOn(
-        ":common:eclipse", ":fabric:eclipse", ":neoforge:eclipse",
-        "refreshIdeCompile"
-    )
-}
-
-tasks.register("refreshIde") {
-    group = "ide"
-    description = "Clean, regenerate Minecraft sources, validate access wideners, recompile, and refresh IDE classpath files after a version update."
-    dependsOn("refreshIdeEclipse")
-
-    doLast {
-        println ""
-        println "Refresh complete. To clear stale VS Code errors:"
-        println "  1. Command Palette -> 'Java: Clean Java Language Server Workspace'"
-        println "  2. Reload the window when prompted"
-    }
+    from project(":fabric").tasks.named("jar"), project(":neoforge").tasks.named("jar")
+    into layout.projectDirectory.dir("../.output")
 }

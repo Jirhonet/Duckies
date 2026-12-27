@@ -1,7 +1,13 @@
 Mod {
     id: "duckies"
     name: "Duckies"
+    description: "A simple mod that adds tameable ducks to Minecraft"
     icon: "assets/duckies/icon.png"
+    authors: ["Jirho"]
+    license: "MIT"
+    homepage: "https://modrinth.com/mod/duckies"
+    issues: "https://github.com/Jirhonet/Duckies/issues"
+    repo: "https://github.com/Jirhonet/Duckies"
     version: "0.1.0"
     sdk: "^0.3.1"
     side: .Both

@@ -1,5 +1,6 @@
 package net.jirho.duckies.common.entity;
 
+import net.minecraft.world.entity.EntityReference;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.ai.goal.target.HurtByTargetGoal;
@@ -27,7 +28,7 @@ public class DuckHurtByTargetGoal extends HurtByTargetGoal {
             LivingEntity attacker = duck.getLastHurtByMob();
             duck.startPersistentAngerTimer();
             if (attacker != null) {
-                duck.setPersistentAngerTarget(attacker.getUUID());
+                duck.setPersistentAngerTarget(EntityReference.of(attacker));
             }
         }
     }

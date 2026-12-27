@@ -3,21 +3,29 @@
   "id": "duckies",
   "version": "${version}",
   "name": "Duckies",
-  "description": "A mod that adds ducks and stuff.",
+  "description": "A simple mod that adds tameable ducks to Minecraft",
   "authors": [
     "Jirho"
   ],
+  "contact": {
+    "homepage": "https://modrinth.com/mod/duckies",
+    "sources": "https://github.com/Jirhonet/Duckies"
+  },
   "license": "MIT",
   "icon": "assets/duckies/icon.png",
   "environment": "*",
   "entrypoints": {
     "main": [
       "net.jirho.duckies.fabric.DuckiesFabric"
+    ],
+    "client": [
+      "net.jirho.duckies.fabric.DuckiesFabricClient"
     ]
   },
   "depends": {
-    "fabric": "*",
-    "minecraft": ">=1.21.4",
-    "architectury": ">=15.0.3"
+    "fabricloader": ">=${fabric_loader_version}",
+    "fabric-api": "*",
+    "minecraft": "~${minecraft_version}",
+    "java": ">=25"
   }
 }

@@ -11,7 +11,7 @@ client.blood    draws the ducks
 lib.blood       the hooks
 ```
 
-Textures, models, sounds, texts and item tags are in `../shared`, together with the Java version. `marrow/mod` puts them next to this code.
+Textures, models, sounds, texts, tags, loot tables and most advancements are in `../shared`, together with the Java version. `marrow/mod` puts them next to this code.
 
 ## Ducks
 

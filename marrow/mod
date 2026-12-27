@@ -29,6 +29,10 @@ install)
   stage; marrow fuse --compile build/duckies -o build/duckies.clot --mc "$MC"
   marrow install --prism "$MC" --create --name "Duckies Marrow" --prism-dir "$(realpath "${2:-${PRISM_ROOT:-$HOME/.local/share/PrismLauncher}}")" --pack build/duckies.clot \
     --dll "$MARROW_RT/lib/libmarrow.so" --agent-jar "$MARROW_RT/lib/marrow-agent-core.jar" --bridge-jar "$MARROW_RT/lib/marrow-bridge-core.jar" ;;
-pack) stage; mkdir -p ../.output; marrow pack build/duckies -o ../.output ;;
+pack)
+  stage; rm -rf build/pack; mkdir -p ../.output build/pack; marrow pack build/duckies -o build/pack
+  # Named like the jars: duckies-<Minecraft>-<version>. The name of the zip has to stay, it says which assets are in it.
+  version="$(sed -n 's/^ *version: "\(.*\)"/\1/p' marrow.blood)"
+  mv "build/pack/duckies-$version.marrow" "../.output/duckies-$MC-$version.marrow"; mv build/pack/duckies-assets-*.zip ../.output/ ;;
 *) sed -n '2,7s/^# \{0,1\}//p' mod; exit 2 ;;
 esac

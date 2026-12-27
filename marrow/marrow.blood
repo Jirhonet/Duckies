@@ -8,7 +8,7 @@ Mod {
     homepage: "https://modrinth.com/mod/duckies"
     issues: "https://github.com/Jirhonet/Duckies/issues"
     repo: "https://github.com/Jirhonet/Duckies"
-    version: "0.1.0"
+    version: "2.1.0"
     sdk: "^0.3.1"
     side: .Both
     mc: ["26.4.1"]
